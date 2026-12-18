@@ -1,0 +1,50 @@
+name: Build Eureka R15 KSUN
+on: [workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Eureka Kernel Source
+        uses: actions/checkout@v4
+        with:
+          depth: 1
+
+      - name: Replace Old KernelSU with KernelSU-Next Legacy
+        run: |
+          rm -rf KernelSU drivers/kernelsu
+          curl -LSs "https://githubusercontent.com" | bash -s legacy
+
+      - name: Install Build Dependencies & Clang
+        run: |
+          sudo apt-get update && sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf lib32ncurses5-dev lib32z1-dev liblz4-tool libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python-is-python3
+          git clone --depth=1 https://github.com clang
+
+      - name: Configure & Build A20 Kernel
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export KBUILD_BUILD_USER=Eureka
+          export KBUILD_BUILD_HOST=GitHub
+          export PATH="$PWD/clang/bin:$PATH"
+          
+          make O=out exynos7885-a20_defconfig
+          ./scripts/config --file out/.config -e CONFIG_KSU -d CONFIG_KPROBES
+          make O=out olddefconfig
+          
+          make -j$(nproc) O=out ARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+
+      - name: Create Flashable Zip (AnyKernel3)
+        run: |
+          git clone --depth=1 https://github.com
+          cp out/arch/arm64/boot/Image AnyKernel3/
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
+          sed -i 's/block=\/dev\/block\/platform\/omap\/omap_hsmmc.0\/by-name\/boot;/block=auto;/g' AnyKernel3/anykernel.sh
+          sed -i 's/is_slot_device=0;/is_slot_device=auto;/g' AnyKernel3/anykernel.sh
+          cd AnyKernel3 && zip -r9 ../Eureka-R15-A20-KSUN.zip * -x .git README.md *placeholder
+
+      - name: Upload Kernel Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eureka-R15-A20-KSUN
+          path: Eureka-R15-A20-KSUN.zip
