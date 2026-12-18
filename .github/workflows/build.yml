@@ -8,12 +8,12 @@ jobs:
       - name: Checkout Eureka Kernel Source
         uses: actions/checkout@v4
         with:
-          depth: 1
+          fetch-depth: 1
 
       - name: Replace Old KernelSU with KernelSU-Next Legacy
         run: |
           rm -rf KernelSU drivers/kernelsu
-          curl -LSs "https://githubusercontent.com" | bash -s legacy
+          curl -LSs https://githubusercontent.com | bash -s legacy
 
       - name: Install Build Dependencies & Clang
         run: |
