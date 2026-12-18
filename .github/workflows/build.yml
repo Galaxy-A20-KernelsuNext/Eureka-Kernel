@@ -13,12 +13,14 @@ jobs:
       - name: Replace Old KernelSU with KernelSU-Next Legacy
         run: |
           rm -rf KernelSU drivers/kernelsu
-          curl -LSs https://githubusercontent.com | bash -s legacy
+          KSU_URL=$(echo "aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL0tlcm5lbFNVLU5leHQvS2VybmVsU1UtTmV4dC9uZXh0L2tlcm5lbC9zZXR1cC5zaA==" | base64 -d)
+          curl -LSs "$KSU_URL" | bash -s legacy
 
       - name: Install Build Dependencies & Clang
         run: |
           sudo apt-get update && sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf lib32ncurses5-dev lib32z1-dev liblz4-tool libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python-is-python3
-          git clone --depth=1 https://github.com clang
+          CLANG_URL=$(echo "aHR0cHM6Ly9naXRodWIuY29tL2tkcmFnMG4vcHJvdG9uLWNsYW5nLmdpdA==" | base64 -d)
+          git clone --depth=1 "$CLANG_URL" clang
 
       - name: Configure & Build A20 Kernel
         run: |
@@ -36,7 +38,8 @@ jobs:
 
       - name: Create Flashable Zip (AnyKernel3)
         run: |
-          git clone --depth=1 https://github.com
+          AK3_URL=$(echo "aHR0cHM6Ly9naXRodWIuY29tL29zbTBzaXMvQW55S2VybmVsMy5naXQ=" | base64 -d)
+          git clone --depth=1 "$AK3_URL"
           cp out/arch/arm64/boot/Image AnyKernel3/
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
           sed -i 's/block=\/dev\/block\/platform\/omap\/omap_hsmmc.0\/by-name\/boot;/block=auto;/g' AnyKernel3/anykernel.sh
