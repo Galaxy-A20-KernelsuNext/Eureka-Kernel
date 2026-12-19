@@ -32,6 +32,36 @@ jobs:
           sed -i "${L}a #ifndef ALIGN_DOWN\n#define ALIGN_DOWN(x, a) __ALIGN_KERNEL((x) - ((a) - 1), (a))\n#endif" "$G"
           grep -n -B1 -A3 "ALIGN_DOWN" "$G" | head -30 || true
 
+      - name: Add sys_reboot manual hook to kernel/reboot.c
+        run: |
+          python3 - <<'EOF'
+          import sys
+          p = 'kernel/reboot.c'
+          s = open(p).read()
+          if 'ksu_handle_sys_reboot' in s:
+              print('reboot.c already patched')
+              sys.exit(0)
+          decl = ('#ifdef CONFIG_KSU\n'
+                  'extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);\n'
+                  '#endif\n\n')
+          i = s.index('SYSCALL_DEFINE4(reboot')
+          s = s[:i] + decl + s[i:]
+          j = s.index('int ret = 0;', s.index('SYSCALL_DEFINE4(reboot'))
+          k = j + len('int ret = 0;')
+          hook = ('\n\n#ifdef CONFIG_KSU\n'
+                  '\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n'
+                  '#endif\n')
+          s = s[:k] + hook + s[k:]
+          open(p, 'w').write(s)
+          print('reboot.c patched')
+          EOF
+          grep -n -B2 -A6 "ksu_handle_sys_reboot" kernel/reboot.c
+
+      - name: Sanity check existing hooks
+        run: |
+          echo "=== hook variables ==="
+          grep -rn "ksu_vfs_read_hook\|ksu_input_hook\|ksu_execveat_hook" drivers/kernelsu fs drivers/input | head -30 || true
+
       - name: Install Build Dependencies & Clang
         run: |
           sudo apt-get update
@@ -55,10 +85,12 @@ jobs:
           make O=out ARCH=arm64 exynos7885-a20_defconfig
           ./scripts/config --file out/.config \
             -e CONFIG_KSU \
-            -d CONFIG_KSU_MANUAL_HOOK \
-            -e CONFIG_KSU_SYSCALL_TABLE_HOOK
+            -e CONFIG_KSU_MANUAL_HOOK \
+            -d CONFIG_KSU_SYSCALL_TABLE_HOOK \
+            -d CONFIG_SEC_RESTRICT_SETUID
           make O=out ARCH=arm64 olddefconfig
           grep -i "KSU" out/.config || true
+          grep -i "SEC_RESTRICT_SETUID" out/.config || true
 
           make -k -j"$(nproc)" O=out ARCH=arm64 \
             CC=clang \
@@ -71,7 +103,7 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- 2>&1 | tee build.log || {
               echo "=== ALL ERRORS ==="
-              grep -n -E "error:|undefined reference|ld.lld:" build.log | head -40
+              grep -n -E "error:|undefined reference|undefined symbol|ld.lld:" build.log | head -40
               exit 1
             }
 
