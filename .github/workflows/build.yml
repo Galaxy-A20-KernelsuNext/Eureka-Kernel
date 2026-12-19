@@ -19,13 +19,18 @@ jobs:
           KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           curl -LSs "$KSU_URL" | bash -s legacy
 
-      - name: Patch KernelSU-Next for 4.4 copy_to_iter
+      - name: Patch KernelSU-Next for 4.4 kernel
         run: |
+          # 1) copy_to_iter wants void * (4.4 has no const)
           F=$(readlink -f drivers/kernelsu/runtime/ksud_integration.c)
-          echo "Patching: $F"
-          grep -n "copy_to_iter" "$F" || true
           sed -i 's|copy_to_iter(KERNEL_SU_RC + ksu_rc_pos,|copy_to_iter((void *)(KERNEL_SU_RC + ksu_rc_pos),|' "$F"
           grep -n "copy_to_iter" "$F" || true
+
+          # 2) ALIGN_DOWN does not exist in 4.4
+          G=$(readlink -f drivers/kernelsu/feature/adb_root.c)
+          L=$(grep -n '^#include' "$G" | tail -1 | cut -d: -f1)
+          sed -i "${L}a #ifndef ALIGN_DOWN\n#define ALIGN_DOWN(x, a) __ALIGN_KERNEL((x) - ((a) - 1), (a))\n#endif" "$G"
+          grep -n -B1 -A3 "ALIGN_DOWN" "$G" | head -30 || true
 
       - name: Install Build Dependencies & Clang
         run: |
@@ -55,7 +60,7 @@ jobs:
           make O=out ARCH=arm64 olddefconfig
           grep -i "KSU" out/.config || true
 
-          make -j"$(nproc)" O=out ARCH=arm64 \
+          make -k -j"$(nproc)" O=out ARCH=arm64 \
             CC=clang \
             LD=ld.lld \
             AR=llvm-ar \
@@ -65,8 +70,8 @@ jobs:
             STRIP=llvm-strip \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- 2>&1 | tee build.log || {
-              echo "=== FIRST ERRORS ==="
-              grep -n -E "error:|\*\*\*|undefined reference|ld.lld:" build.log | head -30
+              echo "=== ALL ERRORS ==="
+              grep -n -E "error:|undefined reference|ld.lld:" build.log | head -40
               exit 1
             }
 
