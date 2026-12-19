@@ -1,0 +1,55 @@
+name: Inspect KSUN hooks
+
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Eureka Kernel Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup KernelSU-Next Legacy
+        run: |
+          rm -rf KernelSU drivers/kernelsu
+          KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
+          curl -LSs "$KSU_URL" | bash -s legacy
+
+      - name: Collect info
+        run: |
+          {
+            echo "=== ksu handler declarations ==="
+            grep -rn "ksu_handle_\|ksu_.*_hook" drivers/kernelsu --include=*.h | head -60
+
+            echo; echo "=== MANUAL_HOOK mentions ==="
+            grep -rn "MANUAL_HOOK" drivers/kernelsu KernelSU-Next 2>/dev/null | grep -v "\.git/" | head -60
+
+            echo; echo "=== hook / patch / doc files ==="
+            find KernelSU-Next -iname "*hook*" -o -iname "*.patch" -o -iname "*manual*" 2>/dev/null | grep -v "\.git/" | head -40
+
+            echo; echo "=== Kconfig ==="
+            head -150 drivers/kernelsu/Kconfig
+
+            echo; echo "=== existing ksu refs in kernel source ==="
+            for f in fs/exec.c fs/open.c fs/read_write.c fs/stat.c kernel/reboot.c kernel/sys.c drivers/input/input.c security/selinux/hooks.c; do
+              echo "--- $f"; grep -n "ksu" "$f" || echo "(no ksu hooks)"
+            done
+
+            echo; echo "=== candidate hook points in this 4.4 tree ==="
+            grep -n "do_execveat_common\|SYSCALL_DEFINE3(execve\|SYSCALL_DEFINE5(execveat" fs/exec.c
+            grep -n "SYSCALL_DEFINE3(faccessat" fs/open.c
+            grep -n "SYSCALL_DEFINE3(read,\|SYSCALL_DEFINE3(read(" fs/read_write.c
+            grep -n "SYSCALL_DEFINE4(newfstatat\|SYSCALL_DEFINE4(fstatat64\|vfs_fstatat" fs/stat.c
+            grep -n "SYSCALL_DEFINE4(reboot" kernel/reboot.c
+            grep -n "SYSCALL_DEFINE3(setresuid" kernel/sys.c
+          } 2>&1 | tee inspect.log
+
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspect-log
+          path: inspect.log
