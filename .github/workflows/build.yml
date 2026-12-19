@@ -32,6 +32,7 @@ jobs:
 
       - name: Configure & Build A20 Kernel
         run: |
+          set -o pipefail
           export ARCH=arm64
           export SUBARCH=arm64
           export KBUILD_BUILD_USER=Eureka
@@ -48,10 +49,30 @@ jobs:
 
           make -j"$(nproc)" O=out ARCH=arm64 \
             CC=clang \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
             CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- 2>&1 | tee build.log || {
+              echo "=== FIRST ERRORS ==="
+              grep -n -E "error:|\*\*\*|undefined reference|ld.lld:" build.log | head -30
+              exit 1
+            }
 
           test -f out/arch/arm64/boot/Image
+
+      - name: Upload Build Log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            build.log
+            out/.config
+          if-no-files-found: ignore
 
       - name: Create Flashable Zip (AnyKernel3)
         run: |
