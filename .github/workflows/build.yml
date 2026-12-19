@@ -19,6 +19,14 @@ jobs:
           KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           curl -LSs "$KSU_URL" | bash -s legacy
 
+      - name: Patch KernelSU-Next for 4.4 copy_to_iter
+        run: |
+          F=$(readlink -f drivers/kernelsu/runtime/ksud_integration.c)
+          echo "Patching: $F"
+          grep -n "copy_to_iter" "$F" || true
+          sed -i 's|copy_to_iter(KERNEL_SU_RC + ksu_rc_pos,|copy_to_iter((void *)(KERNEL_SU_RC + ksu_rc_pos),|' "$F"
+          grep -n "copy_to_iter" "$F" || true
+
       - name: Install Build Dependencies & Clang
         run: |
           sudo apt-get update
