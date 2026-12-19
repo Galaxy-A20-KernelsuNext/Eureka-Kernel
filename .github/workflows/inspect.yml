@@ -19,29 +19,74 @@ jobs:
           KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           curl -LSs "$KSU_URL" | bash -s legacy
 
-      - name: Show supercall.c reboot handler
+      - name: Inspect everything
         run: |
-          echo "=== supercall.c 110-170 ==="
-          sed -n '110,170p' drivers/kernelsu/supercall/supercall.c
+          set +e
+          {
+          echo "##### 1. KernelSU-Next file list #####"
+          find -L drivers/kernelsu -maxdepth 2 -name "*.c" -o -maxdepth 2 -name "*.h" | sort
+
           echo ""
-          echo "=== supercall.c: call sites ==="
-          grep -n "ksu_handle_sys_reboot\|KSU_INSTALL_MAGIC\|magic1\|magic2" drivers/kernelsu/supercall/supercall.c | head -40
+          echo "##### 2. MANUAL_HOOK usage inside KernelSU-Next #####"
+          grep -rn "KSU_MANUAL_HOOK" drivers/kernelsu | head -50
 
-      - name: Show kernel/reboot.c reboot syscall (original source)
-        run: |
-          echo "=== SYSCALL_DEFINE4(reboot) function ==="
-          sed -n '/SYSCALL_DEFINE4(reboot/,/^}/p' kernel/reboot.c
-
-      - name: Show existing hooks in Eureka source
-        run: |
-          echo "=== ksu references outside drivers/kernelsu ==="
-          grep -rn "ksu_\|CONFIG_KSU" fs/ kernel/ security/ drivers/input/ include/ 2>/dev/null | grep -v "drivers/kernelsu" | head -60 || true
-
-      - name: Show KernelSU-Next version info
-        run: |
-          echo "=== Kconfig ==="
-          cat drivers/kernelsu/Kconfig 2>/dev/null | head -60 || true
           echo ""
-          echo "=== version files ==="
-          ls drivers/kernelsu/ || true
-          grep -rn "KSU_VERSION\|KERNEL_SU_VERSION" drivers/kernelsu/Makefile 2>/dev/null | head -10 || true
+          echo "##### 3. setresuid: who calls it #####"
+          grep -rn "handle_setresuid\|ksu_handle_setuid" drivers/kernelsu kernel security fs include | head -30
+
+          echo ""
+          echo "##### 4. kernel/sys.c setresuid syscall #####"
+          sed -n '/SYSCALL_DEFINE3(setresuid/,/^}/p' kernel/sys.c
+
+          echo ""
+          echo "##### 5. ksud_integration: hook flags and log lines #####"
+          grep -n "pr_info\|pr_err\|second_stage\|on_post_fs_data\|ksu_execveat_hook\|ksu_vfs_read_hook\|ksu_input_hook\|ksu_handle_execveat\|ksu_handle_vfs_read" drivers/kernelsu/runtime/ksud_integration.c | head -90
+
+          echo ""
+          echo "##### 6. Crowning manager: code and context #####"
+          grep -rn -B12 -A6 "Crowning manager" drivers/kernelsu | head -80
+
+          echo ""
+          echo "##### 7. Who triggers throne tracker #####"
+          grep -rn "track_throne\|ksu_throne" drivers/kernelsu | head -30
+
+          echo ""
+          echo "##### 8. allowed_for_su definition #####"
+          grep -rn -A12 "bool allowed_for_su" drivers/kernelsu | head -40
+
+          echo ""
+          echo "##### 9. Eureka source: exec.c hook area #####"
+          sed -n '1825,1860p' fs/exec.c
+
+          echo ""
+          echo "##### 10. Eureka source: read_write.c hook area #####"
+          sed -n '440,462p' fs/read_write.c
+
+          echo ""
+          echo "##### 11. Eureka source: stat.c, open.c, input.c hook areas #####"
+          sed -n '85,102p' fs/stat.c
+          echo "-----"
+          sed -n '340,366p' fs/open.c
+          echo "-----"
+          sed -n '380,398p' drivers/input/input.c
+
+          echo ""
+          echo "##### 12. Kconfig (rest) #####"
+          sed -n '55,150p' drivers/kernelsu/Kconfig
+
+          echo ""
+          echo "##### 13. defconfig KSU / KPROBES lines #####"
+          grep -n "KSU\|KPROBES\|SEC_RESTRICT_SETUID" arch/arm64/configs/exynos7885-a20_defconfig
+
+          echo ""
+          echo "##### 14. KernelSU-Next docs about manual hook #####"
+          ls KernelSU-Next
+          grep -rn -i "manual hook\|manual_hook" KernelSU-Next --include=*.md | head -20
+          } 2>&1 | tee inspect.txt
+
+      - name: Upload inspect.txt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspect-output
+          path: inspect.txt
