@@ -238,9 +238,10 @@ jobs:
                       continue
                   n = len(pat.findall(s))
                   s = pat.sub('ksu_kread_safe(', s)
-                  incs = list(re.finditer(r'^#include[^\n]*\n', s, re.M))
-                  last = incs[-1].end()
-                  s = s[:last] + helper + s[last:]
+                  first_use = s.find('ksu_kread_safe(')
+                  incs = [m for m in re.finditer(r'^#include[^\n]*\n', s, re.M) if m.end() <= first_use]
+                  pos = incs[-1].end() if incs else 0
+                  s = s[:pos] + helper + s[pos:]
                   open(path, 'w').write(s)
                   print('PATCHED kernel_read ->', path, 'x', n)
                   patched += 1
