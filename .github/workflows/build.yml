@@ -21,12 +21,10 @@ jobs:
 
       - name: Patch KernelSU-Next for 4.4 kernel
         run: |
-          # 1) copy_to_iter wants void * (4.4 has no const)
           F=$(readlink -f drivers/kernelsu/runtime/ksud_integration.c)
           sed -i 's|copy_to_iter(KERNEL_SU_RC + ksu_rc_pos,|copy_to_iter((void *)(KERNEL_SU_RC + ksu_rc_pos),|' "$F"
           grep -n "copy_to_iter" "$F" || true
 
-          # 2) ALIGN_DOWN does not exist in 4.4
           G=$(readlink -f drivers/kernelsu/feature/adb_root.c)
           L=$(grep -n '^#include' "$G" | tail -1 | cut -d: -f1)
           sed -i "${L}a #ifndef ALIGN_DOWN\n#define ALIGN_DOWN(x, a) __ALIGN_KERNEL((x) - ((a) - 1), (a))\n#endif" "$G"
@@ -138,7 +136,6 @@ jobs:
           python3 - <<'EOF'
           import os, re, sys
 
-          # KernelSU-Next-এর magic number নিজেই source থেকে বের করি
           magic = None
           for root, dirs, files in os.walk('drivers/kernelsu', followlinks=True):
               for fn in files:
@@ -183,7 +180,6 @@ jobs:
 
           s = s[:m2.end()] + hook + s[m2.end():]
 
-          # দরকারি include
           s = re.sub(r'(#include[^\n]*\n)',
                      r'\1#ifdef CONFIG_KSU\n#include <linux/compat.h>\n#include <asm/unistd.h>\n#endif\n',
                      s, count=1)
@@ -192,13 +188,41 @@ jobs:
           EOF
           echo "=== __secure_computing after patch ==="
           sed -n '/int __secure_computing/,/^}/p' kernel/seccomp.c | head -50
-          echo "=== top includes ==="
-          sed -n '1,30p' kernel/seccomp.c
 
-      - name: Verify KSU hook definitions in KernelSU-Next
+      - name: Add KSUDBG debug print in reboot hook
         run: |
-          echo "=== ksu_handle_sys_reboot signature ==="
-          grep -rn "ksu_handle_sys_reboot" drivers/kernelsu/ || true
+          python3 - <<'EOF'
+          p = 'kernel/reboot.c'
+          s = open(p).read()
+          marker = 'ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);'
+          assert marker in s, 'reboot hook not found'
+          new = ('{ int ksudbg_r; '
+                 'printk(KERN_ERR "KSUDBG reboot m1=%x m2=%x cmd=%x uid=%d\\n", '
+                 '(unsigned)magic1, (unsigned)magic2, (unsigned)cmd, (int)__kuid_val(current_uid())); '
+                 'ksudbg_r = ksu_handle_sys_reboot(magic1, magic2, cmd, &arg); '
+                 'printk(KERN_ERR "KSUDBG hook ret=%d\\n", ksudbg_r); }')
+          s = s.replace(marker, new, 1)
+          open(p, 'w').write(s)
+          print('debug print added')
+          EOF
+          sed -n '/SYSCALL_DEFINE4(reboot/,/ns_capable/p' kernel/reboot.c
+
+      - name: Dump KernelSU source for review
+        run: |
+          {
+          echo "##### supercall.c 100-240 #####"
+          sed -n '100,240p' drivers/kernelsu/supercall/supercall.c
+          echo ""
+          echo "##### ksu_install_fd #####"
+          grep -rn -A30 "ksu_install_fd(void)" drivers/kernelsu | head -80
+          echo ""
+          echo "##### is_manager #####"
+          grep -rn -B2 -A15 "bool is_manager\|bool ksu_is_manager" drivers/kernelsu | head -60
+          echo ""
+          echo "##### MAGIC defines #####"
+          grep -rn "KSU_INSTALL_MAGIC" drivers/kernelsu | head -20
+          } > ksu-src.txt 2>&1
+          wc -l ksu-src.txt
 
       - name: Install Build Dependencies & Clang
         run: |
@@ -247,22 +271,14 @@ jobs:
 
           test -f out/arch/arm64/boot/Image
 
-      - name: Verify hooks compiled in
-        run: |
-          export PATH="$PWD/clang/bin:$PATH"
-          echo "=== hook symbols in vmlinux ==="
-          llvm-nm out/vmlinux | grep -i "ksu_handle\|ksu_.*_hook" || true
-          echo ""
-          echo "=== reboot.c: hook vs ns_capable order ==="
-          sed -n '/SYSCALL_DEFINE4(reboot/,/ns_capable/p' kernel/reboot.c
-
-      - name: Upload Build Log
+      - name: Upload Build Log and source dump
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
           path: |
             build.log
+            ksu-src.txt
             out/.config
           if-no-files-found: ignore
 
@@ -276,13 +292,12 @@ jobs:
           sed -i 's|BLOCK=.*;|BLOCK=auto;|g' AnyKernel3/anykernel.sh
           sed -i 's|IS_SLOT_DEVICE=.*;|IS_SLOT_DEVICE=auto;|g' AnyKernel3/anykernel.sh
           sed -i '/^# boot install/,/^## end boot install/c\# boot install\ndump_boot;\nwrite_boot;\n## end boot install' AnyKernel3/anykernel.sh
-          sed -n '38,44p' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 ../Eureka-R15-A20-KSUN-seccomp.zip . \
+          zip -r9 ../Eureka-R15-A20-KSUN-dbg.zip . \
             -x ".git/*" "README.md" "*placeholder*"
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-R15-A20-KSUN-seccomp
-          path: Eureka-R15-A20-KSUN-seccomp.zip
+          name: Eureka-R15-A20-KSUN-dbg
+          path: Eureka-R15-A20-KSUN-dbg.zip
