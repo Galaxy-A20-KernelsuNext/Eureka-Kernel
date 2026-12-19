@@ -4,28 +4,29 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: "KernelSU-Next branch (dev recommended)"
+        description: "KernelSU-Next branch"
         required: false
         default: "dev"
+      ref:
+        description: "Commit/tag to checkout (ABI 6 = 7ccf6147)"
+        required: false
+        default: "7ccf6147"
 
 jobs:
   build-apk:
     runs-on: ubuntu-22.04
     env:
       BRANCH: ${{ github.event.inputs.branch || 'dev' }}
+      REF: ${{ github.event.inputs.ref || '7ccf6147' }}
 
     steps:
-      - name: List remote branches
-        run: |
-          git ls-remote --heads "https://github.com/KernelSU-Next/KernelSU-Next.git" | sed 's|.*refs/heads/||'
-
-      - name: Clone KernelSU-Next (full history)
+      - name: Clone KernelSU-Next (full history) and checkout ref
         run: |
           git clone -b "$BRANCH" "https://github.com/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
           cd KernelSU-Next
+          git checkout "$REF"
           git log -1 --oneline
           echo "commit count: $(git rev-list --count HEAD)"
-          ls
           ls manager
 
       - name: Show manager ABI / version info
@@ -33,8 +34,6 @@ jobs:
           cd KernelSU-Next
           echo "##### ABI/version lines in manager source #####"
           grep -rnE "ABI|MINIMAL_SUPPORTED|EXPECTED_VERSION|UAPI" manager --include=*.kt --include=*.rs --include=*.kts --include=*.h | head -40 || true
-          echo "##### gradle version logic #####"
-          grep -rnE "versionCode|versionName|rev-list" manager --include=*.kts --include=*.gradle | head -20 || true
           echo "##### kernel-side ABI define #####"
           grep -rnE "KSU_.*ABI|ABI_VERSION" kernel --include=*.h --include=*.c | head -10 || true
 
