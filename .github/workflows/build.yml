@@ -1,9 +1,12 @@
 name: Build Eureka R15 KSUN
-on: [workflow_dispatch]
+
+on:
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-22.04
+
     steps:
       - name: Checkout Eureka Kernel Source
         uses: actions/checkout@v4
@@ -13,14 +16,18 @@ jobs:
       - name: Setup KernelSU-Next Legacy
         run: |
           rm -rf KernelSU drivers/kernelsu
-          KSU_URL=$(echo "aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL0tlcm5lbFNVLU5leHQvS2VybmVsU1UtTmV4dC9uZXh0L2tlcm5lbC9zZXR1cC5zaA==" | base64 -d)
+          KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           curl -LSs "$KSU_URL" | bash -s legacy
 
       - name: Install Build Dependencies & Clang
         run: |
-          sudo apt-get update && sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf lib32ncurses5-dev lib32z1-dev liblz4-tool libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python-is-python3 wget
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex \
+            git gnupg gperf liblz4-tool libncurses-dev libssl-dev libxml2 \
+            libxml2-utils lzop rsync squashfs-tools xsltproc zip zlib1g-dev \
+            python-is-python3 wget
           mkdir -p clang
-          CLANG_TAR=$(echo "aHR0cHM6Ly9naXRodWIuY29tL2tkcmFnMG4vcHJvdG9uLWNsYW5nL2FyY2hpdmUvcmVmcy9oZWFkcy9tYXN0ZXIudGFyLmd6" | base64 -d)
+          CLANG_TAR="https://github.com/kdrag0n/proton-clang/archive/refs/heads/master.tar.gz"
           wget -qO- "$CLANG_TAR" | tar -xz -C clang --strip-components=1
 
       - name: Configure & Build A20 Kernel
@@ -30,24 +37,32 @@ jobs:
           export KBUILD_BUILD_USER=Eureka
           export KBUILD_BUILD_HOST=GitHub
           export PATH="$PWD/clang/bin:$PATH"
-          
-          make O=out exynos7885-a20_defconfig
-          ./scripts/config --file out/.config -e CONFIG_KSU -d CONFIG_KSU_MANUAL_HOOK -e CONFIG_KSU_SYSCALL_TABLE_HOOK
-          make O=out olddefconfig
+
+          make O=out ARCH=arm64 exynos7885-a20_defconfig
+          ./scripts/config --file out/.config \
+            -e CONFIG_KSU \
+            -d CONFIG_KSU_MANUAL_HOOK \
+            -e CONFIG_KSU_SYSCALL_TABLE_HOOK
+          make O=out ARCH=arm64 olddefconfig
           grep -i "KSU" out/.config || true
-          
-          make -j$(nproc) O=out ARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+
+          make -j"$(nproc)" O=out ARCH=arm64 \
+            CC=clang \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+
+          test -f out/arch/arm64/boot/Image
 
       - name: Create Flashable Zip (AnyKernel3)
         run: |
-          AK3_URL=$(echo "aHR0cHM6Ly9naXRodWIuY29tL29zbTBzaXMvQW55S2VybmVsMy5naXQ=" | base64 -d)
+          AK3_URL="https://github.com/osm0sis/AnyKernel3.git"
           git clone --depth=1 "$AK3_URL"
           cp out/arch/arm64/boot/Image AnyKernel3/
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
           sed -i 's/supported.versions=.*/supported.versions=/g' AnyKernel3/anykernel.sh
-          sed -i 's/block=\/dev\/block\/platform\/omap\/omap_hsmmc.0\/by-name\/boot;/block=auto;/g' AnyKernel3/anykernel.sh
-          sed -i 's/is_slot_device=0;/is_slot_device=auto;/g' AnyKernel3/anykernel.sh
-          cd AnyKernel3 && zip -r9 ../Eureka-R15-A20-KSUN.zip * -x .git README.md *placeholder
+          cd AnyKernel3
+          zip -r9 ../Eureka-R15-A20-KSUN.zip . \
+            -x ".git/*" "README.md" "*placeholder*"
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
