@@ -261,6 +261,73 @@ jobs:
           echo "=== remaining plain kernel_read( in kernelsu ==="
           grep -rn "kernel_read(" drivers/kernelsu | grep -v "ksu_kernel_read_compat" || true
 
+      - name: Trust own Manager key (replace official cert hash/size)
+        run: |
+          test -f ksun-signing/ksun.jks || { echo "ERROR: ksun-signing/ksun.jks missing. Run 'Generate KSUN Signing Key' first."; exit 1; }
+          keytool -exportcert -keystore ksun-signing/ksun.jks -alias ksun \
+            -storepass ksunpass123 -file /tmp/cert.der
+          export NEW_SIZE=$(stat -c%s /tmp/cert.der)
+          export NEW_HASH=$(sha256sum /tmp/cert.der | cut -d' ' -f1)
+          echo "OWN CERT SIZE: $NEW_SIZE"
+          echo "OWN CERT SHA256: $NEW_HASH"
+
+          if ! python3 - <<'EOF'
+          import os, re, sys
+
+          OFF_HASH = '79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7'
+          new_hash = os.environ['NEW_HASH'].lower()
+          new_size = int(os.environ['NEW_SIZE'])
+          size_re = re.compile(r'\b0[xX]0*3[eE]6\b|\b998\b')
+
+          roots = [r for r in ('drivers/kernelsu', 'KernelSU/kernel') if os.path.exists(r)]
+          seen = set()
+          hash_hits = 0
+          size_hits = 0
+          for root in roots:
+              for d, _, files in os.walk(root, followlinks=True):
+                  for fn in files:
+                      p = os.path.join(d, fn)
+                      rp = os.path.realpath(p)
+                      if rp in seen:
+                          continue
+                      seen.add(rp)
+                      try:
+                          s = open(rp, encoding='utf-8').read()
+                      except Exception:
+                          continue
+                      ms = list(re.finditer(OFF_HASH, s, re.I))
+                      if not ms:
+                          continue
+                      for m in reversed(ms):
+                          lo = max(0, m.start() - 400)
+                          hi = min(len(s), m.end() + 400)
+                          seg = s[lo:hi]
+                          sm = size_re.search(seg)
+                          if sm:
+                              tok = sm.group(0)
+                              rep = ('0x%x' % new_size) if tok.lower().startswith('0x') else str(new_size)
+                              seg = seg[:sm.start()] + rep + seg[sm.end():]
+                              size_hits += 1
+                          s = s[:lo] + seg + s[hi:]
+                      # hash replace (lengths equal, safe to do globally after size edits)
+                      s, n = re.subn(OFF_HASH,
+                                     lambda mm: new_hash.upper() if mm.group(0).isupper() else new_hash,
+                                     s, flags=re.I)
+                      hash_hits += n
+                      open(rp, 'w', encoding='utf-8').write(s)
+                      print('PATCHED key in:', rp, '(hash x%d)' % n)
+          print('hash hits:', hash_hits, 'size hits:', size_hits)
+          if hash_hits == 0 or size_hits == 0:
+              sys.exit(1)
+          EOF
+          then
+            echo "=== FAILED: official hash/size not found. Dumping candidates ==="
+            grep -rniE "EXPECTED_HASH|EXPECTED_SIZE|MANAGER_HASH|MANAGER_SIZE|sha256|apk_sign" drivers/kernelsu/ 2>/dev/null | head -60 || true
+            exit 1
+          fi
+          echo "=== verify ==="
+          grep -rniE "$NEW_HASH" drivers/kernelsu/ | head -5 || true
+
       - name: Dump info for review
         run: |
           {
@@ -347,11 +414,11 @@ jobs:
           sed -i 's|IS_SLOT_DEVICE=.*;|IS_SLOT_DEVICE=auto;|g' AnyKernel3/anykernel.sh
           sed -i '/^# boot install/,/^## end boot install/c\# boot install\ndump_boot;\nwrite_boot;\n## end boot install' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 ../Eureka-R15-A20-KSUN-fix1.zip . \
+          zip -r9 ../Eureka-R15-A20-KSUN-fix2.zip . \
             -x ".git/*" "README.md" "*placeholder*"
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-R15-A20-KSUN-fix1
-          path: Eureka-R15-A20-KSUN-fix1.zip
+          name: Eureka-R15-A20-KSUN-fix2
+          path: Eureka-R15-A20-KSUN-fix2.zip
