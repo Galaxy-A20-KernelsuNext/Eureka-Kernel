@@ -19,53 +19,45 @@ jobs:
           KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           curl -LSs "$KSU_URL" | bash -s legacy
 
-      - name: Inspect manager detection
+      - name: Inspect boot flow
         run: |
           set +e
           {
-          echo "##### A. Kbuild 190-260 #####"
-          sed -n '190,260p' drivers/kernelsu/Kbuild
+          echo "##### A. boot_event.c 1-90 #####"
+          sed -n '1,90p' drivers/kernelsu/runtime/boot_event.c
 
           echo ""
-          echo "##### B. lsm_hooks.c 60-115 #####"
-          sed -n '60,115p' drivers/kernelsu/hook/lsm_hooks.c
+          echo "##### B. ksud_integration.c 225-290 #####"
+          sed -n '225,290p' drivers/kernelsu/runtime/ksud_integration.c
 
           echo ""
-          echo "##### C. core/init.c 140-225 #####"
-          sed -n '140,225p' drivers/kernelsu/core/init.c
+          echo "##### C. ksud_integration.c 296-400 #####"
+          sed -n '296,400p' drivers/kernelsu/runtime/ksud_integration.c
 
           echo ""
-          echo "##### D. throne_tracker.c 1-70 #####"
-          sed -n '1,70p' drivers/kernelsu/manager/throne_tracker.c
+          echo "##### D. callers: on_post_fs_data / observer / ksu_cred / boot_completed #####"
+          grep -rn "on_post_fs_data\|ksu_observer_init\|ksu_cred\b\|setup_ksu_cred\|ksu_boot_completed" drivers/kernelsu | head -60
 
           echo ""
-          echo "##### E. throne_tracker.c 280-430 #####"
-          sed -n '280,430p' drivers/kernelsu/manager/throne_tracker.c
+          echo "##### E. pkg_observer.c 120-240 #####"
+          sed -n '120,240p' drivers/kernelsu/manager/pkg_observer.c
 
           echo ""
-          echo "##### F. apk_sign.c (expected size/hash) #####"
-          grep -n "EXPECTED\|expected\|0x[0-9a-f]\{6,\}" drivers/kernelsu/manager/apk_sign.c | head -30
+          echo "##### F. core/init.c 60-140 #####"
+          sed -n '60,140p' drivers/kernelsu/core/init.c
 
           echo ""
-          echo "##### G. manager_identity.h #####"
-          cat drivers/kernelsu/manager/manager_identity.h
+          echo "##### G. klog.h #####"
+          cat drivers/kernelsu/include/klog.h
 
           echo ""
-          echo "##### H. supercall/perm.c 1-60 #####"
-          sed -n '1,60p' drivers/kernelsu/supercall/perm.c
+          echo "##### H. lsm_hooks.c 1-60 #####"
+          sed -n '1,60p' drivers/kernelsu/hook/lsm_hooks.c
+          } 2>&1 | tee inspect3.txt
 
-          echo ""
-          echo "##### I. boot_event.c 90-125 #####"
-          sed -n '90,125p' drivers/kernelsu/runtime/boot_event.c
-
-          echo ""
-          echo "##### J. pkg_observer.c 60-120 #####"
-          sed -n '60,120p' drivers/kernelsu/manager/pkg_observer.c
-          } 2>&1 | tee inspect2.txt
-
-      - name: Upload inspect2.txt
+      - name: Upload inspect3.txt
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: inspect2-output
-          path: inspect2.txt
+          name: inspect3-output
+          path: inspect3.txt
