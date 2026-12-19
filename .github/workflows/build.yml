@@ -10,106 +10,11 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Setup KernelSU-Next Legacy & Inject Manual Hooks
+      - name: Setup KernelSU-Next Legacy
         run: |
           rm -rf KernelSU drivers/kernelsu
           KSU_URL=$(echo "aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL0tlcm5lbFNVLU5leHQvS2VybmVsU1UtTmV4dC9uZXh0L2tlcm5lbC9zZXR1cC5zaA==" | base64 -d)
           curl -LSs "$KSU_URL" | bash -s legacy
-
-          echo "=== Checking Kbuild hook requirements ==="
-          sed -n '200,235p' drivers/kernelsu/Kbuild || true
-
-          python3 - << 'EOF'
-          import os, re
-
-          def safe_inject(path, func_regex, hook_builder):
-              if not os.path.exists(path):
-                  print("MISSING FILE:", path)
-                  return
-              with open(path, 'r') as f:
-                  content = f.read()
-              content = re.sub(r'(\bksu_handle_[a-zA-Z0-9_]+\s*\([^;]*;)', r'/* \1 */', content)
-              m = re.search(func_regex, content)
-              if not m:
-                  print("SIGNATURE NOT FOUND in:", path)
-                  return
-              sig_text = m.group(0)
-              brace_pos = content.find('{', m.end())
-              if brace_pos != -1:
-                  hook_code = hook_builder(sig_text)
-                  content = content[:brace_pos+1] + '\n' + hook_code + content[brace_pos+1:]
-                  with open(path, 'w') as f:
-                      f.write(content)
-                  print("PATCHED SUCCESSFULLY:", path)
-
-          # 1. fs/exec.c
-          safe_inject('fs/exec.c', r'static int do_execveat_common\s*\([^)]*\)', lambda sig: '''#ifdef CONFIG_KSU
-          {
-              extern bool ksu_execveat_hook __read_mostly;
-              extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
-              extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
-              if (unlikely(ksu_execveat_hook))
-                  ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
-              else
-                  ksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
-          }
-          #endif''')
-
-          # 2. fs/open.c
-          safe_inject('fs/open.c', r'SYSCALL_DEFINE3\s*\(\s*faccessat[^)]*\)', lambda sig: '''#ifdef CONFIG_KSU
-          {
-              extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);
-              ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
-          }
-          #endif''')
-
-          # 3. fs/stat.c
-          def stat_hook(sig):
-              flg = 'flags' if re.search(r'\bflags\b', sig) else 'flag'
-              return f'''#ifdef CONFIG_KSU
-          {{
-              extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
-              ksu_handle_stat(&dfd, &filename, &{flg});
-          }}
-          #endif'''
-          safe_inject('fs/stat.c', r'int vfs_fstatat\s*\([^)]*\)', stat_hook)
-
-          # 4. fs/read_write.c
-          safe_inject('fs/read_write.c', r'ssize_t vfs_read\s*\([^)]*\)', lambda sig: '''#ifdef CONFIG_KSU
-          {
-              extern bool ksu_vfs_read_hook __read_mostly;
-              extern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);
-              if (unlikely(ksu_vfs_read_hook))
-                  ksu_handle_vfs_read(&file, &buf, &count, &pos);
-          }
-          #endif''')
-
-          # 5. drivers/input/input.c
-          safe_inject('drivers/input/input.c', r'static void input_handle_event\s*\([^)]*\)', lambda sig: '''#ifdef CONFIG_KSU
-          {
-              extern bool ksu_input_hook __read_mostly;
-              extern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);
-              if (unlikely(ksu_input_hook))
-                  ksu_handle_input_handle_event(&type, &code, &value);
-          }
-          #endif''')
-
-          # 6. kernel/cred.c (Only if ksu_handle_setuid exists in KSUN legacy)
-          ksu_files = ""
-          for root, _, files in os.walk('KernelSU-Next'):
-              for fn in files:
-                  if fn.endswith(('.c', '.h')):
-                      with open(os.path.join(root, fn), 'r', errors='ignore') as kf:
-                          ksu_files += kf.read()
-          if 'ksu_handle_setuid' in ksu_files:
-              safe_inject('kernel/cred.c', r'int commit_creds\s*\(\s*struct cred\s*\*\s*new\s*\)', lambda sig: '''#ifdef CONFIG_KSU
-          {
-              extern int ksu_handle_setuid(struct cred *new, const struct cred *old);
-              ksu_handle_setuid(new, current->cred);
-          }
-          #endif''')
-          EOF
-          grep -rn "ksu_handle_" fs/ drivers/ kernel/ || true
 
       - name: Install Build Dependencies & Clang
         run: |
@@ -127,8 +32,9 @@ jobs:
           export PATH="$PWD/clang/bin:$PATH"
           
           make O=out exynos7885-a20_defconfig
-          ./scripts/config --file out/.config -e CONFIG_KSU -e CONFIG_KSU_MANUAL_HOOK
+          ./scripts/config --file out/.config -e CONFIG_KSU -d CONFIG_KSU_MANUAL_HOOK -e CONFIG_KSU_SYSCALL_TABLE_HOOK
           make O=out olddefconfig
+          grep -i "KSU" out/.config || true
           
           make -j$(nproc) O=out ARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-
 
