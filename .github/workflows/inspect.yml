@@ -21,30 +21,26 @@ jobs:
       - name: Collect info
         run: |
           {
-            echo "=== ksu handler declarations ==="
-            grep -rn "ksu_handle_\|ksu_.*_hook" drivers/kernelsu --include=*.h | head -60
+            echo "=== handler definitions & uses ==="
+            grep -rn "ksu_handle_sys_reboot\|ksu_handle_execveat\|ksu_handle_vfs_read\|ksu_handle_input_handle_event\|ksu_handle_stat\|ksu_handle_faccessat\|ksu_handle_setresuid" drivers/kernelsu --include=*.c --include=*.h | head -60
 
-            echo; echo "=== MANUAL_HOOK mentions ==="
-            grep -rn "MANUAL_HOOK" drivers/kernelsu KernelSU-Next 2>/dev/null | grep -v "\.git/" | head -60
+            echo; echo "=== Kbuild 190-270 ==="
+            sed -n 190,270p drivers/kernelsu/Kbuild
 
-            echo; echo "=== hook / patch / doc files ==="
-            find KernelSU-Next -iname "*hook*" -o -iname "*.patch" -o -iname "*manual*" 2>/dev/null | grep -v "\.git/" | head -40
+            echo; echo "=== reboot mentions in kernelsu ==="
+            grep -rn "reboot" drivers/kernelsu --include=*.c --include=*.h | head -30
 
-            echo; echo "=== Kconfig ==="
-            head -150 drivers/kernelsu/Kconfig
+            echo; echo "=== setuid / lsm mode ==="
+            grep -n "setuid\|task_fix_setuid\|security_add_hooks\|MANUAL_HOOK\|sched/signal" drivers/kernelsu/hook/lsm_hooks.c drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/hook/hook_manager.c | head -60
 
-            echo; echo "=== existing ksu refs in kernel source ==="
-            for f in fs/exec.c fs/open.c fs/read_write.c fs/stat.c kernel/reboot.c kernel/sys.c drivers/input/input.c security/selinux/hooks.c; do
-              echo "--- $f"; grep -n "ksu" "$f" || echo "(no ksu hooks)"
-            done
+            echo; echo "=== sched/signal.h users ==="
+            grep -rn "sched/signal.h" drivers/kernelsu | head
 
-            echo; echo "=== candidate hook points in this 4.4 tree ==="
-            grep -n "do_execveat_common\|SYSCALL_DEFINE3(execve\|SYSCALL_DEFINE5(execveat" fs/exec.c
-            grep -n "SYSCALL_DEFINE3(faccessat" fs/open.c
-            grep -n "SYSCALL_DEFINE3(read,\|SYSCALL_DEFINE3(read(" fs/read_write.c
-            grep -n "SYSCALL_DEFINE4(newfstatat\|SYSCALL_DEFINE4(fstatat64\|vfs_fstatat" fs/stat.c
-            grep -n "SYSCALL_DEFINE4(reboot" kernel/reboot.c
-            grep -n "SYSCALL_DEFINE3(setresuid" kernel/sys.c
+            echo; echo "=== kernel/reboot.c reboot syscall ==="
+            sed -n 285,330p kernel/reboot.c
+
+            echo; echo "=== kernel/sys.c setresuid start ==="
+            sed -n 664,700p kernel/sys.c
           } 2>&1 | tee inspect.log
 
       - name: Upload log
