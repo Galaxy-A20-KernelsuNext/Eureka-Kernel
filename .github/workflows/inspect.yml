@@ -19,74 +19,53 @@ jobs:
           KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           curl -LSs "$KSU_URL" | bash -s legacy
 
-      - name: Inspect everything
+      - name: Inspect manager detection
         run: |
           set +e
           {
-          echo "##### 1. KernelSU-Next file list #####"
-          find -L drivers/kernelsu -maxdepth 2 -name "*.c" -o -maxdepth 2 -name "*.h" | sort
+          echo "##### A. Kbuild 190-260 #####"
+          sed -n '190,260p' drivers/kernelsu/Kbuild
 
           echo ""
-          echo "##### 2. MANUAL_HOOK usage inside KernelSU-Next #####"
-          grep -rn "KSU_MANUAL_HOOK" drivers/kernelsu | head -50
+          echo "##### B. lsm_hooks.c 60-115 #####"
+          sed -n '60,115p' drivers/kernelsu/hook/lsm_hooks.c
 
           echo ""
-          echo "##### 3. setresuid: who calls it #####"
-          grep -rn "handle_setresuid\|ksu_handle_setuid" drivers/kernelsu kernel security fs include | head -30
+          echo "##### C. core/init.c 140-225 #####"
+          sed -n '140,225p' drivers/kernelsu/core/init.c
 
           echo ""
-          echo "##### 4. kernel/sys.c setresuid syscall #####"
-          sed -n '/SYSCALL_DEFINE3(setresuid/,/^}/p' kernel/sys.c
+          echo "##### D. throne_tracker.c 1-70 #####"
+          sed -n '1,70p' drivers/kernelsu/manager/throne_tracker.c
 
           echo ""
-          echo "##### 5. ksud_integration: hook flags and log lines #####"
-          grep -n "pr_info\|pr_err\|second_stage\|on_post_fs_data\|ksu_execveat_hook\|ksu_vfs_read_hook\|ksu_input_hook\|ksu_handle_execveat\|ksu_handle_vfs_read" drivers/kernelsu/runtime/ksud_integration.c | head -90
+          echo "##### E. throne_tracker.c 280-430 #####"
+          sed -n '280,430p' drivers/kernelsu/manager/throne_tracker.c
 
           echo ""
-          echo "##### 6. Crowning manager: code and context #####"
-          grep -rn -B12 -A6 "Crowning manager" drivers/kernelsu | head -80
+          echo "##### F. apk_sign.c (expected size/hash) #####"
+          grep -n "EXPECTED\|expected\|0x[0-9a-f]\{6,\}" drivers/kernelsu/manager/apk_sign.c | head -30
 
           echo ""
-          echo "##### 7. Who triggers throne tracker #####"
-          grep -rn "track_throne\|ksu_throne" drivers/kernelsu | head -30
+          echo "##### G. manager_identity.h #####"
+          cat drivers/kernelsu/manager/manager_identity.h
 
           echo ""
-          echo "##### 8. allowed_for_su definition #####"
-          grep -rn -A12 "bool allowed_for_su" drivers/kernelsu | head -40
+          echo "##### H. supercall/perm.c 1-60 #####"
+          sed -n '1,60p' drivers/kernelsu/supercall/perm.c
 
           echo ""
-          echo "##### 9. Eureka source: exec.c hook area #####"
-          sed -n '1825,1860p' fs/exec.c
+          echo "##### I. boot_event.c 90-125 #####"
+          sed -n '90,125p' drivers/kernelsu/runtime/boot_event.c
 
           echo ""
-          echo "##### 10. Eureka source: read_write.c hook area #####"
-          sed -n '440,462p' fs/read_write.c
+          echo "##### J. pkg_observer.c 60-120 #####"
+          sed -n '60,120p' drivers/kernelsu/manager/pkg_observer.c
+          } 2>&1 | tee inspect2.txt
 
-          echo ""
-          echo "##### 11. Eureka source: stat.c, open.c, input.c hook areas #####"
-          sed -n '85,102p' fs/stat.c
-          echo "-----"
-          sed -n '340,366p' fs/open.c
-          echo "-----"
-          sed -n '380,398p' drivers/input/input.c
-
-          echo ""
-          echo "##### 12. Kconfig (rest) #####"
-          sed -n '55,150p' drivers/kernelsu/Kconfig
-
-          echo ""
-          echo "##### 13. defconfig KSU / KPROBES lines #####"
-          grep -n "KSU\|KPROBES\|SEC_RESTRICT_SETUID" arch/arm64/configs/exynos7885-a20_defconfig
-
-          echo ""
-          echo "##### 14. KernelSU-Next docs about manual hook #####"
-          ls KernelSU-Next
-          grep -rn -i "manual hook\|manual_hook" KernelSU-Next --include=*.md | head -20
-          } 2>&1 | tee inspect.txt
-
-      - name: Upload inspect.txt
+      - name: Upload inspect2.txt
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: inspect-output
-          path: inspect.txt
+          name: inspect2-output
+          path: inspect2.txt
