@@ -19,53 +19,34 @@ jobs:
           KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           curl -LSs "$KSU_URL" | bash -s legacy
 
-      - name: Inspect exec hook chain
+      - name: Dump crowning and boot code
         run: |
           set +e
           {
-          echo "##### A. every mention of ksu_handle_execveat #####"
-          grep -rn "ksu_handle_execveat" drivers/kernelsu fs include | head -40
+          for f in \
+            drivers/kernelsu/manager/throne_tracker.c \
+            drivers/kernelsu/manager/pkg_observer.c \
+            drivers/kernelsu/runtime/boot_event.c \
+            drivers/kernelsu/policy/allowlist.c; do
+            echo ""
+            echo "################ FILE: $f ################"
+            cat "$f"
+          done
 
           echo ""
-          echo "##### B. definition of ksu_handle_execveat (with context) #####"
-          grep -rn -B3 -A50 "^[a-z_ ]*int ksu_handle_execveat(" drivers/kernelsu | head -140
+          echo "################ TWA_RESUME / task_work compat ################"
+          grep -rn "TWA_RESUME" drivers/kernelsu include/linux/task_work.h | head -20
+          grep -n "task_work_add" include/linux/task_work.h
 
           echo ""
-          echo "##### C. definition of ksu_handle_execveat_sucompat #####"
-          grep -rn -B2 -A40 "^[a-z_ ]*int ksu_handle_execveat_sucompat(" drivers/kernelsu | head -90
+          echo "################ who calls on_post_fs_data / track_throne ################"
+          grep -rn "on_post_fs_data\|track_throne\|ksu_observer_init" drivers/kernelsu fs kernel | head -40
+          } > inspect-full.txt 2>&1
+          wc -l inspect-full.txt
 
-          echo ""
-          echo "##### D. ksud_integration.c 150-225 (variables, strings) #####"
-          sed -n '150,225p' drivers/kernelsu/runtime/ksud_integration.c
-
-          echo ""
-          echo "##### E. ksud_integration.c 880-940 #####"
-          sed -n '880,940p' drivers/kernelsu/runtime/ksud_integration.c
-
-          echo ""
-          echo "##### F. stop_execve_hook / first_zygote #####"
-          grep -rn "stop_execve_hook\|first_zygote\|app_process\|system_bin_init" drivers/kernelsu | head -30
-
-          echo ""
-          echo "##### G. supercall/dispatch.c 100-140 #####"
-          sed -n '100,140p' drivers/kernelsu/supercall/dispatch.c
-
-          echo ""
-          echo "##### H. hook_manager.c: manual hook handling #####"
-          grep -n "MANUAL\|KPROBES\|SYSCALL_TABLE\|ksu_syscall_hook_manager_init" drivers/kernelsu/hook/hook_manager.c | head -30
-
-          echo ""
-          echo "##### I. Kbuild: manager package / hash / defines #####"
-          grep -n "KSU_MANAGER_PACKAGE\|MANAGER_HASH\|EXPECTED_MANAGER\|ccflags-y" drivers/kernelsu/Kbuild | head -40
-
-          echo ""
-          echo "##### J. KERNEL_SU_RC / KSUD_PATH #####"
-          grep -rn "KSUD_PATH\|define KERNEL_SU_RC" drivers/kernelsu | head -10
-          } 2>&1 | tee inspect4.txt
-
-      - name: Upload inspect4.txt
+      - name: Upload inspect-full.txt
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: inspect4-output
-          path: inspect4.txt
+          name: inspect-full
+          path: inspect-full.txt
