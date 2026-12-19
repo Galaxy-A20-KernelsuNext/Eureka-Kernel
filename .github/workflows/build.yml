@@ -186,8 +186,6 @@ jobs:
           open(p, 'w').write(s)
           print('PATCHED: kernel/seccomp.c')
           EOF
-          echo "=== __secure_computing after patch ==="
-          sed -n '/int __secure_computing/,/^}/p' kernel/seccomp.c | head -50
 
       - name: Add KSUDBG debug print in reboot hook
         run: |
@@ -205,22 +203,77 @@ jobs:
           open(p, 'w').write(s)
           print('debug print added')
           EOF
-          sed -n '/SYSCALL_DEFINE4(reboot/,/ns_capable/p' kernel/reboot.c
 
-      - name: Dump KernelSU source for review
+      - name: Fix kernel_read for 4.4 and crown manager at boot
+        run: |
+          python3 - <<'EOF'
+          import os, re
+
+          helper = '''
+          #include <linux/uaccess.h>
+          #include <linux/fs.h>
+          /* KSU_KREAD_FIX: kernel_read() has a different signature on 4.4, use vfs_read directly */
+          static inline ssize_t ksu_kread_safe(struct file *f, void *buf, size_t count, loff_t *pos)
+          {
+              mm_segment_t ksu_old_fs = get_fs();
+              ssize_t ksu_ret;
+              set_fs(KERNEL_DS);
+              ksu_ret = vfs_read(f, (char __user *)buf, count, pos);
+              set_fs(ksu_old_fs);
+              return ksu_ret;
+          }
+          '''
+
+          pat = re.compile(r'(?<![A-Za-z0-9_])kernel_read\(')
+          patched = 0
+          for root, dirs, files in os.walk('drivers/kernelsu', followlinks=True):
+              if '/compat' in root:
+                  continue
+              for fn in files:
+                  if not fn.endswith('.c'):
+                      continue
+                  path = os.path.join(root, fn)
+                  s = open(path, errors='ignore').read()
+                  if 'ksu_kread_safe' in s or not pat.search(s):
+                      continue
+                  n = len(pat.findall(s))
+                  s = pat.sub('ksu_kread_safe(', s)
+                  incs = list(re.finditer(r'^#include[^\n]*\n', s, re.M))
+                  last = incs[-1].end()
+                  s = s[:last] + helper + s[last:]
+                  open(path, 'w').write(s)
+                  print('PATCHED kernel_read ->', path, 'x', n)
+                  patched += 1
+          print('files patched:', patched)
+
+          # boot completed: crown manager (not only prune)
+          p = 'drivers/kernelsu/runtime/boot_event.c'
+          s = open(p).read()
+          s2 = re.sub(r'(void on_boot_completed\(void\)\s*\{[^}]*?)track_throne\(true\);',
+                      r'\1track_throne(false);', s, count=1)
+          if s2 != s:
+              open(p, 'w').write(s2)
+              print('PATCHED on_boot_completed: track_throne(false)')
+          else:
+              print('on_boot_completed pattern NOT changed')
+          EOF
+          echo "=== remaining plain kernel_read( in kernelsu ==="
+          grep -rn "kernel_read(" drivers/kernelsu | grep -v "ksu_kernel_read_compat" || true
+
+      - name: Dump info for review
         run: |
           {
-          echo "##### supercall.c 100-240 #####"
-          sed -n '100,240p' drivers/kernelsu/supercall/supercall.c
+          echo "##### kernel_read in this kernel tree #####"
+          grep -n "kernel_read" include/linux/fs.h fs/exec.c fs/read_write.c
           echo ""
-          echo "##### ksu_install_fd #####"
-          grep -rn -A30 "ksu_install_fd(void)" drivers/kernelsu | head -80
+          echo "##### compat header kernel_read / kernel_write #####"
+          grep -rn "kernel_read\|kernel_write" drivers/kernelsu/compat | head -20
           echo ""
-          echo "##### is_manager #####"
-          grep -rn -B2 -A15 "bool is_manager\|bool ksu_is_manager" drivers/kernelsu | head -60
+          echo "##### lsm_hooks.c 70-110 #####"
+          sed -n '70,110p' drivers/kernelsu/hook/lsm_hooks.c
           echo ""
-          echo "##### MAGIC defines #####"
-          grep -rn "KSU_INSTALL_MAGIC" drivers/kernelsu | head -20
+          echo "##### core/init.c 160-190 #####"
+          sed -n '160,190p' drivers/kernelsu/core/init.c
           } > ksu-src.txt 2>&1
           wc -l ksu-src.txt
 
@@ -293,11 +346,11 @@ jobs:
           sed -i 's|IS_SLOT_DEVICE=.*;|IS_SLOT_DEVICE=auto;|g' AnyKernel3/anykernel.sh
           sed -i '/^# boot install/,/^## end boot install/c\# boot install\ndump_boot;\nwrite_boot;\n## end boot install' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 ../Eureka-R15-A20-KSUN-dbg.zip . \
+          zip -r9 ../Eureka-R15-A20-KSUN-fix1.zip . \
             -x ".git/*" "README.md" "*placeholder*"
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-R15-A20-KSUN-dbg
-          path: Eureka-R15-A20-KSUN-dbg.zip
+          name: Eureka-R15-A20-KSUN-fix1
+          path: Eureka-R15-A20-KSUN-fix1.zip
