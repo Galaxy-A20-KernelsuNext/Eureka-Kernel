@@ -1,4 +1,4 @@
-name: Inspect KSUN hooks
+name: Inspect Eureka KSUN
 
 on:
   workflow_dispatch:
@@ -6,6 +6,7 @@ on:
 jobs:
   inspect:
     runs-on: ubuntu-22.04
+
     steps:
       - name: Checkout Eureka Kernel Source
         uses: actions/checkout@v4
@@ -18,34 +19,29 @@ jobs:
           KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           curl -LSs "$KSU_URL" | bash -s legacy
 
-      - name: Collect info
+      - name: Show supercall.c reboot handler
         run: |
-          {
-            echo "=== handler definitions & uses ==="
-            grep -rn "ksu_handle_sys_reboot\|ksu_handle_execveat\|ksu_handle_vfs_read\|ksu_handle_input_handle_event\|ksu_handle_stat\|ksu_handle_faccessat\|ksu_handle_setresuid" drivers/kernelsu --include=*.c --include=*.h | head -60
+          echo "=== supercall.c 110-170 ==="
+          sed -n '110,170p' drivers/kernelsu/supercall/supercall.c
+          echo ""
+          echo "=== supercall.c: call sites ==="
+          grep -n "ksu_handle_sys_reboot\|KSU_INSTALL_MAGIC\|magic1\|magic2" drivers/kernelsu/supercall/supercall.c | head -40
 
-            echo; echo "=== Kbuild 190-270 ==="
-            sed -n 190,270p drivers/kernelsu/Kbuild
+      - name: Show kernel/reboot.c reboot syscall (original source)
+        run: |
+          echo "=== SYSCALL_DEFINE4(reboot) function ==="
+          sed -n '/SYSCALL_DEFINE4(reboot/,/^}/p' kernel/reboot.c
 
-            echo; echo "=== reboot mentions in kernelsu ==="
-            grep -rn "reboot" drivers/kernelsu --include=*.c --include=*.h | head -30
+      - name: Show existing hooks in Eureka source
+        run: |
+          echo "=== ksu references outside drivers/kernelsu ==="
+          grep -rn "ksu_\|CONFIG_KSU" fs/ kernel/ security/ drivers/input/ include/ 2>/dev/null | grep -v "drivers/kernelsu" | head -60 || true
 
-            echo; echo "=== setuid / lsm mode ==="
-            grep -n "setuid\|task_fix_setuid\|security_add_hooks\|MANUAL_HOOK\|sched/signal" drivers/kernelsu/hook/lsm_hooks.c drivers/kernelsu/hook/setuid_hook.c drivers/kernelsu/hook/hook_manager.c | head -60
-
-            echo; echo "=== sched/signal.h users ==="
-            grep -rn "sched/signal.h" drivers/kernelsu | head
-
-            echo; echo "=== kernel/reboot.c reboot syscall ==="
-            sed -n 285,330p kernel/reboot.c
-
-            echo; echo "=== kernel/sys.c setresuid start ==="
-            sed -n 664,700p kernel/sys.c
-          } 2>&1 | tee inspect.log
-
-      - name: Upload log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: inspect-log
-          path: inspect.log
+      - name: Show KernelSU-Next version info
+        run: |
+          echo "=== Kconfig ==="
+          cat drivers/kernelsu/Kconfig 2>/dev/null | head -60 || true
+          echo ""
+          echo "=== version files ==="
+          ls drivers/kernelsu/ || true
+          grep -rn "KSU_VERSION\|KERNEL_SU_VERSION" drivers/kernelsu/Makefile 2>/dev/null | head -10 || true
