@@ -149,7 +149,7 @@ jobs:
           CLANG_TAR="https://github.com/kdrag0n/proton-clang/archive/refs/heads/master.tar.gz"
           wget -qO- "$CLANG_TAR" | tar -xz -C clang --strip-components=1
 
-      - name: Configure & Build A20 Kernel
+      - name: Configure & Build A20 Kernel (KSU DEBUG ON)
         run: |
           set -o pipefail
           export ARCH=arm64
@@ -162,6 +162,7 @@ jobs:
           ./scripts/config --file out/.config \
             -e CONFIG_KSU \
             -e CONFIG_KSU_MANUAL_HOOK \
+            -e CONFIG_KSU_DEBUG \
             -d CONFIG_KSU_SYSCALL_TABLE_HOOK \
             -d CONFIG_SEC_RESTRICT_SETUID
           make O=out ARCH=arm64 olddefconfig
@@ -183,6 +184,15 @@ jobs:
             }
 
           test -f out/arch/arm64/boot/Image
+
+      - name: Verify hooks compiled in
+        run: |
+          export PATH="$PWD/clang/bin:$PATH"
+          echo "=== hook symbols in vmlinux ==="
+          llvm-nm out/vmlinux | grep -i "ksu_handle\|ksu_.*_hook" || true
+          echo ""
+          echo "=== reboot.c: hook vs ns_capable order ==="
+          sed -n '/SYSCALL_DEFINE4(reboot/,/ns_capable/p' kernel/reboot.c
 
       - name: Upload Build Log
         if: always()
@@ -206,11 +216,11 @@ jobs:
           sed -i '/^# boot install/,/^## end boot install/c\# boot install\ndump_boot;\nwrite_boot;\n## end boot install' AnyKernel3/anykernel.sh
           sed -n '38,44p' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 ../Eureka-R15-A20-KSUN.zip . \
+          zip -r9 ../Eureka-R15-A20-KSUN-debug.zip . \
             -x ".git/*" "README.md" "*placeholder*"
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-R15-A20-KSUN
-          path: Eureka-R15-A20-KSUN.zip
+          name: Eureka-R15-A20-KSUN-debug
+          path: Eureka-R15-A20-KSUN-debug.zip
