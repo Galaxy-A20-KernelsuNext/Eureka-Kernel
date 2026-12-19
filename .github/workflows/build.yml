@@ -133,6 +133,68 @@ jobs:
           EOF
           grep -rn "ksu_handle_" fs/ drivers/ kernel/reboot.c || true
 
+      - name: Bypass seccomp for KernelSU install syscall
+        run: |
+          python3 - <<'EOF'
+          import os, re, sys
+
+          # KernelSU-Next-এর magic number নিজেই source থেকে বের করি
+          magic = None
+          for root, dirs, files in os.walk('drivers/kernelsu', followlinks=True):
+              for fn in files:
+                  if fn.endswith(('.h', '.c')):
+                      t = open(os.path.join(root, fn), errors='ignore').read()
+                      mm = re.search(r'#define\s+KSU_INSTALL_MAGIC1\s+(0x[0-9A-Fa-f]+)', t)
+                      if mm:
+                          magic = mm.group(1)
+                          break
+              if magic:
+                  break
+          if not magic:
+              magic = '0xDEADBEEF'
+              print('KSU_INSTALL_MAGIC1 not found, using default', magic)
+          else:
+              print('KSU_INSTALL_MAGIC1 =', magic)
+
+          p = 'kernel/seccomp.c'
+          s = open(p).read()
+          if 'KSU_SECCOMP_BYPASS' in s:
+              print('seccomp.c already patched')
+              sys.exit(0)
+
+          m = re.search(r'int\s+__secure_computing\s*\([^)]*\)\s*\{', s)
+          if not m:
+              sys.exit('ERROR: __secure_computing not found in kernel/seccomp.c')
+          m2 = re.compile(r'this_syscall\s*=\s*sd\s*\?[^;]*;', re.S).search(s, m.end())
+          if not m2:
+              sys.exit('ERROR: this_syscall assignment not found')
+
+          hook = '''
+          #ifdef CONFIG_KSU
+          	/* KSU_SECCOMP_BYPASS: let KernelSU manager install-fd call through */
+          	if (unlikely(this_syscall == __NR_reboot && !is_compat_task())) {
+          		struct pt_regs *ksu_regs = task_pt_regs(current);
+          		if ((unsigned int)ksu_regs->regs[0] == %sU)
+          			return 0;
+          	}
+          #endif
+          ''' % magic
+          hook = '\n'.join(l.lstrip(' ') if l.lstrip(' ').startswith(('#', '/*', 'if', 'struct', 'return', '}', '\t')) else l for l in hook.split('\n'))
+
+          s = s[:m2.end()] + hook + s[m2.end():]
+
+          # দরকারি include
+          s = re.sub(r'(#include[^\n]*\n)',
+                     r'\1#ifdef CONFIG_KSU\n#include <linux/compat.h>\n#include <asm/unistd.h>\n#endif\n',
+                     s, count=1)
+          open(p, 'w').write(s)
+          print('PATCHED: kernel/seccomp.c')
+          EOF
+          echo "=== __secure_computing after patch ==="
+          sed -n '/int __secure_computing/,/^}/p' kernel/seccomp.c | head -50
+          echo "=== top includes ==="
+          sed -n '1,30p' kernel/seccomp.c
+
       - name: Verify KSU hook definitions in KernelSU-Next
         run: |
           echo "=== ksu_handle_sys_reboot signature ==="
@@ -216,11 +278,11 @@ jobs:
           sed -i '/^# boot install/,/^## end boot install/c\# boot install\ndump_boot;\nwrite_boot;\n## end boot install' AnyKernel3/anykernel.sh
           sed -n '38,44p' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 ../Eureka-R15-A20-KSUN-debug.zip . \
+          zip -r9 ../Eureka-R15-A20-KSUN-seccomp.zip . \
             -x ".git/*" "README.md" "*placeholder*"
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-R15-A20-KSUN-debug
-          path: Eureka-R15-A20-KSUN-debug.zip
+          name: Eureka-R15-A20-KSUN-seccomp
+          path: Eureka-R15-A20-KSUN-seccomp.zip
