@@ -4,17 +4,21 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: "KernelSU-Next branch (next / dev)"
+        description: "KernelSU-Next branch (dev recommended)"
         required: false
-        default: "next"
+        default: "dev"
 
 jobs:
   build-apk:
     runs-on: ubuntu-22.04
     env:
-      BRANCH: ${{ github.event.inputs.branch || 'next' }}
+      BRANCH: ${{ github.event.inputs.branch || 'dev' }}
 
     steps:
+      - name: List remote branches
+        run: |
+          git ls-remote --heads "https://github.com/KernelSU-Next/KernelSU-Next.git" | sed 's|.*refs/heads/||'
+
       - name: Clone KernelSU-Next (full history)
         run: |
           git clone -b "$BRANCH" "https://github.com/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
@@ -27,10 +31,12 @@ jobs:
       - name: Show manager ABI / version info
         run: |
           cd KernelSU-Next
-          echo "##### manager source ABI/version lines #####"
-          grep -rnE "ABI|MINIMAL_SUPPORTED|EXPECTED_VERSION" manager/app/src --include=*.kt | head -40 || true
+          echo "##### ABI/version lines in manager source #####"
+          grep -rnE "ABI|MINIMAL_SUPPORTED|EXPECTED_VERSION|UAPI" manager --include=*.kt --include=*.rs --include=*.kts --include=*.h | head -40 || true
           echo "##### gradle version logic #####"
           grep -rnE "versionCode|versionName|rev-list" manager --include=*.kts --include=*.gradle | head -20 || true
+          echo "##### kernel-side ABI define #####"
+          grep -rnE "KSU_.*ABI|ABI_VERSION" kernel --include=*.h --include=*.c | head -10 || true
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
