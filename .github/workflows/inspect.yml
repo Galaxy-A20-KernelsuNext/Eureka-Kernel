@@ -1,4 +1,4 @@
-name: Inspect Eureka KSUN
+name: Inspect KSUN hooks
 
 on:
   workflow_dispatch:
@@ -6,7 +6,6 @@ on:
 jobs:
   inspect:
     runs-on: ubuntu-22.04
-
     steps:
       - name: Checkout Eureka Kernel Source
         uses: actions/checkout@v4
@@ -19,34 +18,28 @@ jobs:
           KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           curl -LSs "$KSU_URL" | bash -s legacy
 
-      - name: Dump crowning and boot code
+      - name: Collect info
         run: |
-          set +e
           {
-          for f in \
-            drivers/kernelsu/manager/throne_tracker.c \
-            drivers/kernelsu/manager/pkg_observer.c \
-            drivers/kernelsu/runtime/boot_event.c \
-            drivers/kernelsu/policy/allowlist.c; do
-            echo ""
-            echo "################ FILE: $f ################"
-            cat "$f"
-          done
+            echo "=== magic / install fd ==="
+            grep -rn "KSU_INSTALL_MAGIC\|ksu_install_fd\|anon_inode" drivers/kernelsu --include=*.c --include=*.h | head -30
 
-          echo ""
-          echo "################ TWA_RESUME / task_work compat ################"
-          grep -rn "TWA_RESUME" drivers/kernelsu include/linux/task_work.h | head -20
-          grep -n "task_work_add" include/linux/task_work.h
+            echo; echo "=== hook mode #ifdefs ==="
+            grep -rn "KSU_MANUAL_HOOK\|KSU_KPROBES_HOOK\|KSU_SYSCALL_TABLE_HOOK" drivers/kernelsu --include=*.c --include=*.h | head -60
 
-          echo ""
-          echo "################ who calls on_post_fs_data / track_throne ################"
-          grep -rn "on_post_fs_data\|track_throne\|ksu_observer_init" drivers/kernelsu fs kernel | head -40
-          } > inspect-full.txt 2>&1
-          wc -l inspect-full.txt
+            echo; echo "=== supercall.c 100-200 ==="
+            sed -n 100,200p drivers/kernelsu/supercall/supercall.c
 
-      - name: Upload inspect-full.txt
+            echo; echo "=== supercall.c 285-345 ==="
+            sed -n 285,345p drivers/kernelsu/supercall/supercall.c
+
+            echo; echo "=== hook_manager.c 400-470 ==="
+            sed -n 400,470p drivers/kernelsu/hook/hook_manager.c
+          } 2>&1 | tee inspect.log
+
+      - name: Upload log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: inspect-full
-          path: inspect-full.txt
+          name: inspect-log
+          path: inspect.log
