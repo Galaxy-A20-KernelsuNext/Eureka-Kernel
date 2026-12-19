@@ -32,35 +32,111 @@ jobs:
           sed -i "${L}a #ifndef ALIGN_DOWN\n#define ALIGN_DOWN(x, a) __ALIGN_KERNEL((x) - ((a) - 1), (a))\n#endif" "$G"
           grep -n -B1 -A3 "ALIGN_DOWN" "$G" | head -30 || true
 
-      - name: Add sys_reboot manual hook to kernel/reboot.c
+      - name: Inject All Manual Hooks (reboot, exec, open, stat, read_write, input)
         run: |
           python3 - <<'EOF'
-          import sys
-          p = 'kernel/reboot.c'
-          s = open(p).read()
-          if 'ksu_handle_sys_reboot' in s:
-              print('reboot.c already patched')
-              sys.exit(0)
-          decl = ('#ifdef CONFIG_KSU\n'
-                  'extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);\n'
-                  '#endif\n\n')
-          i = s.index('SYSCALL_DEFINE4(reboot')
-          s = s[:i] + decl + s[i:]
-          j = s.index('int ret = 0;', s.index('SYSCALL_DEFINE4(reboot'))
-          k = j + len('int ret = 0;')
-          hook = ('\n\n#ifdef CONFIG_KSU\n'
-                  '\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n'
-                  '#endif\n')
-          s = s[:k] + hook + s[k:]
-          open(p, 'w').write(s)
-          print('reboot.c patched')
-          EOF
-          grep -n -B2 -A6 "ksu_handle_sys_reboot" kernel/reboot.c
+          import os, re, sys
 
-      - name: Sanity check existing hooks
+          def inject_after_brace(path, func_regex, hook_code, check_sym):
+              if not os.path.exists(path):
+                  print(f"MISSING FILE: {path}")
+                  return
+              s = open(path).read()
+              if check_sym in s:
+                  print(f"ALREADY PATCHED ({check_sym}): {path}")
+                  return
+              m = re.search(func_regex, s)
+              if not m:
+                  print(f"SIGNATURE NOT FOUND ({check_sym}) in: {path}")
+                  return
+              brace_pos = s.find('{', m.end())
+              if brace_pos == -1:
+                  print(f"BRACE NOT FOUND in: {path}")
+                  return
+              s = s[:brace_pos+1] + '\n' + hook_code + s[brace_pos+1:]
+              open(path, 'w').write(s)
+              print(f"PATCHED ({check_sym}): {path}")
+
+          # 1. kernel/reboot.c (sys_reboot)
+          p_reb = 'kernel/reboot.c'
+          s_reb = open(p_reb).read()
+          if 'ksu_handle_sys_reboot' not in s_reb:
+              decl = ('#ifdef CONFIG_KSU\n'
+                      'extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);\n'
+                      '#endif\n\n')
+              m = re.search(r'SYSCALL_DEFINE4\s*\(\s*reboot\b', s_reb)
+              if not m:
+                  sys.exit("SYSCALL_DEFINE4(reboot) not found")
+              s_reb = s_reb[:m.start()] + decl + s_reb[m.start():]
+              m2 = re.search(r'SYSCALL_DEFINE4\s*\(\s*reboot\b[^{]*\{', s_reb)
+              b_pos = m2.end()
+              ret_m = re.search(r'\n([ \t]*int ret = 0;)', s_reb[b_pos:])
+              ins_pos = (b_pos + ret_m.end()) if ret_m else b_pos
+              hook = ('\n#ifdef CONFIG_KSU\n'
+                      '\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n'
+                      '#endif\n')
+              s_reb = s_reb[:ins_pos] + hook + s_reb[ins_pos:]
+              open(p_reb, 'w').write(s_reb)
+              print("PATCHED (ksu_handle_sys_reboot): kernel/reboot.c")
+
+          # 2. fs/exec.c
+          inject_after_brace('fs/exec.c', r'static int do_execveat_common\s*\([^)]*\)', '''#ifdef CONFIG_KSU
+          {
+              extern bool ksu_execveat_hook __read_mostly;
+              extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
+              extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
+              if (unlikely(ksu_execveat_hook))
+                  ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
+              else
+                  ksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
+          }
+          #endif''', 'ksu_handle_execveat')
+
+          # 3. fs/open.c
+          inject_after_brace('fs/open.c', r'SYSCALL_DEFINE3\s*\(\s*faccessat[^)]*\)', '''#ifdef CONFIG_KSU
+          {
+              extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);
+              ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
+          }
+          #endif''', 'ksu_handle_faccessat')
+
+          # 4. fs/stat.c
+          s_stat = open('fs/stat.c').read()
+          m_stat = re.search(r'int vfs_fstatat\s*\([^)]*\)', s_stat)
+          flg_name = 'flags' if (m_stat and re.search(r'\bflags\b', m_stat.group(0))) else 'flag'
+          inject_after_brace('fs/stat.c', r'int vfs_fstatat\s*\([^)]*\)', f'''#ifdef CONFIG_KSU
+          {{
+              extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
+              ksu_handle_stat(&dfd, &filename, &{flg_name});
+          }}
+          #endif''', 'ksu_handle_stat')
+
+          # 5. fs/read_write.c
+          inject_after_brace('fs/read_write.c', r'ssize_t vfs_read\s*\([^)]*\)', '''#ifdef CONFIG_KSU
+          {
+              extern bool ksu_vfs_read_hook __read_mostly;
+              extern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);
+              if (unlikely(ksu_vfs_read_hook))
+                  ksu_handle_vfs_read(&file, &buf, &count, &pos);
+          }
+          #endif''', 'ksu_handle_vfs_read')
+
+          # 6. drivers/input/input.c
+          inject_after_brace('drivers/input/input.c', r'static void input_handle_event\s*\([^)]*\)', '''#ifdef CONFIG_KSU
+          {
+              extern bool ksu_input_hook __read_mostly;
+              extern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);
+              if (unlikely(ksu_input_hook))
+                  ksu_handle_input_handle_event(&type, &code, &value);
+          }
+          #endif''', 'ksu_handle_input_handle_event')
+          EOF
+          grep -rn "ksu_handle_" fs/ drivers/ kernel/reboot.c || true
+
+      - name: Verify KSU hook definitions in KernelSU-Next
         run: |
-          echo "=== hook variables ==="
-          grep -rn "ksu_vfs_read_hook\|ksu_input_hook\|ksu_execveat_hook" drivers/kernelsu fs drivers/input | head -30 || true
+          echo "=== ksu_handle_sys_reboot signature ==="
+          grep -rn "ksu_handle_sys_reboot" drivers/kernelsu/ || true
 
       - name: Install Build Dependencies & Clang
         run: |
@@ -90,7 +166,6 @@ jobs:
             -d CONFIG_SEC_RESTRICT_SETUID
           make O=out ARCH=arm64 olddefconfig
           grep -i "KSU" out/.config || true
-          grep -i "SEC_RESTRICT_SETUID" out/.config || true
 
           make -k -j"$(nproc)" O=out ARCH=arm64 \
             CC=clang \
@@ -128,6 +203,8 @@ jobs:
           sed -i 's/supported.versions=.*/supported.versions=/g' AnyKernel3/anykernel.sh
           sed -i 's|BLOCK=.*;|BLOCK=auto;|g' AnyKernel3/anykernel.sh
           sed -i 's|IS_SLOT_DEVICE=.*;|IS_SLOT_DEVICE=auto;|g' AnyKernel3/anykernel.sh
+          sed -i '/^# boot install/,/^## end boot install/c\# boot install\ndump_boot;\nwrite_boot;\n## end boot install' AnyKernel3/anykernel.sh
+          sed -n '38,44p' AnyKernel3/anykernel.sh
           cd AnyKernel3
           zip -r9 ../Eureka-R15-A20-KSUN.zip . \
             -x ".git/*" "README.md" "*placeholder*"
