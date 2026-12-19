@@ -1,0 +1,39 @@
+name: Generate KSUN Signing Key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  gen:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate keystore (only if missing)
+        run: |
+          if [ -f ksun-signing/ksun.jks ]; then
+            echo "Key already exists. Not overwriting."
+            exit 0
+          fi
+          mkdir -p ksun-signing
+          keytool -genkeypair -keystore ksun-signing/ksun.jks -storetype PKCS12 \
+            -alias ksun -keyalg RSA -keysize 2048 -validity 36500 \
+            -storepass ksunpass123 -keypass ksunpass123 \
+            -dname "CN=A20 KSUN, O=Eureka, C=BD"
+          keytool -exportcert -keystore ksun-signing/ksun.jks -alias ksun \
+            -storepass ksunpass123 -file /tmp/cert.der
+          echo "CERT SIZE: $(stat -c%s /tmp/cert.der)"
+          echo "CERT SHA256: $(sha256sum /tmp/cert.der | cut -d' ' -f1)"
+
+      - name: Commit key to repo
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add ksun-signing/ksun.jks
+          git diff --cached --quiet && echo "nothing to commit" && exit 0
+          git commit -m "Add KSUN signing key"
+          git push
