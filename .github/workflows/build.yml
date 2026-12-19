@@ -60,6 +60,8 @@ jobs:
           cp out/arch/arm64/boot/Image AnyKernel3/
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
           sed -i 's/supported.versions=.*/supported.versions=/g' AnyKernel3/anykernel.sh
+          sed -i 's|BLOCK=.*;|BLOCK=auto;|g' AnyKernel3/anykernel.sh
+          sed -i 's|IS_SLOT_DEVICE=.*;|IS_SLOT_DEVICE=auto;|g' AnyKernel3/anykernel.sh
           cd AnyKernel3
           zip -r9 ../Eureka-R15-A20-KSUN.zip . \
             -x ".git/*" "README.md" "*placeholder*"
