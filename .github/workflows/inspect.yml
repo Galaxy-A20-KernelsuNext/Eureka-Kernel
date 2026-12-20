@@ -12,29 +12,35 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Inspect ksud_integration and kernel hooks
+      - name: Inspect SELinux transition, sys.c & lsm_hooks
         run: |
           {
-            echo "===== 1. EUREKA fs/exec.c around ksu ====="
-            grep -n -C 15 "ksu_handle_execveat" fs/exec.c || true
+            echo "===== 1. EUREKA security/selinux/hooks.c (nnp/nosuid/bounded) ====="
+            grep -n -C 20 "security_bounded_transition\|check_nnp_nosuid\|bprm_set_creds" security/selinux/hooks.c | head -120 || true
 
-            echo "===== 2. EUREKA fs/read_write.c around ksu ====="
-            grep -n -C 15 "ksu_handle_vfs_read" fs/read_write.c || true
+            echo "===== 2. EUREKA kernel/sys.c (setresuid) ====="
+            grep -n -A 25 "SYSCALL_DEFINE3(setresuid" kernel/sys.c || true
+            grep -n "ksu_handle_setresuid" kernel/sys.c || true
+
+            echo "===== 3. EUREKA fs/stat.c (newfstat/fstat64) ====="
+            grep -n -A 15 "SYSCALL_DEFINE2(newfstat" fs/stat.c || true
+            grep -n -A 15 "SYSCALL_DEFINE2(fstat64" fs/stat.c || true
 
             git clone --depth=1 -b legacy https://github.com/KernelSU-Next/KernelSU-Next.git ksun-legacy
-            git clone -b dev https://github.com/KernelSU-Next/KernelSU-Next.git ksun-dev
-            git -C ksun-dev checkout b427a3f9
 
-            echo "===== 3. LEGACY ksud_integration.c ====="
-            cat ksun-legacy/kernel/runtime/ksud_integration.c || true
+            echo "===== 4. LEGACY is_ksu_transition & selinux.c ====="
+            grep -rn -C 15 "is_ksu_transition" ksun-legacy/kernel/ || true
 
-            echo "===== 4. DIFF b427a3f9 ksud_integration.c ====="
-            git -C ksun-dev show b427a3f9 || true
-          } > inspect4.txt 2>&1
-          cat inspect4.txt
+            echo "===== 5. LEGACY hook/lsm_hooks.c ====="
+            cat ksun-legacy/kernel/hook/lsm_hooks.c || true
 
-      - name: Upload inspect4
+            echo "===== 6. LEGACY selinux/rules.c (init/ksu_file) ====="
+            grep -n -C 3 "init\|ksu_file\|entrypoint\|execute_no_trans\|nnp_transition\|nosuid_transition" ksun-legacy/kernel/selinux/rules.c || true
+          } > inspect5.txt 2>&1
+          cat inspect5.txt
+
+      - name: Upload inspect5
         uses: actions/upload-artifact@v4
         with:
-          name: inspect4
-          path: inspect4.txt
+          name: inspect5
+          path: inspect5.txt
