@@ -1,4 +1,4 @@
-name: Inspect KSUN hooks
+name: Inspect KSUN Legacy vs Dev
 
 on:
   workflow_dispatch:
@@ -7,39 +7,38 @@ jobs:
   inspect:
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout Eureka Kernel Source
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Setup KernelSU-Next Legacy
-        run: |
-          rm -rf KernelSU drivers/kernelsu
-          KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
-          curl -LSs "$KSU_URL" | bash -s legacy
-
-      - name: Collect info
+      - name: Inspect Legacy vs Dev
         run: |
           {
-            echo "=== magic / install fd ==="
-            grep -rn "KSU_INSTALL_MAGIC\|ksu_install_fd\|anon_inode" drivers/kernelsu --include=*.c --include=*.h | head -30
+            git clone --depth=1 -b legacy https://github.com/KernelSU-Next/KernelSU-Next.git ksun-legacy
+            git clone -b dev https://github.com/KernelSU-Next/KernelSU-Next.git ksun-dev
+            git -C ksun-dev checkout b427a3f9
 
-            echo; echo "=== hook mode #ifdefs ==="
-            grep -rn "KSU_MANUAL_HOOK\|KSU_KPROBES_HOOK\|KSU_SYSCALL_TABLE_HOOK" drivers/kernelsu --include=*.c --include=*.h | head -60
+            echo "===== 1. LEGACY INFO ====="
+            git -C ksun-legacy log -1 --oneline
+            ls -la ksun-legacy
+            grep -rn "KERNEL_SU_UAPI_VERSION\|KSU_INSTALL_MAGIC1\|KERNEL_SU_DOMAIN\|KSUD_PATH" ksun-legacy/kernel/ || true
 
-            echo; echo "=== supercall.c 100-200 ==="
-            sed -n 100,200p drivers/kernelsu/supercall/supercall.c
+            echo "===== 2. LEGACY KERNEL_SU_RC ====="
+            sed -n '/KERNEL_SU_RC/,/;/p' ksun-legacy/kernel/runtime/ksud_integration.c || true
 
-            echo; echo "=== supercall.c 285-345 ==="
-            sed -n 285,345p drivers/kernelsu/supercall/supercall.c
+            echo "===== 3. LEGACY FEATURES ====="
+            grep -rn "KSU_FEATURE_\|ksu_register_feature_handler\|su_compat\|kernel_umount\|avc_spoof\|selinux" ksun-legacy/kernel/ || true
 
-            echo; echo "=== hook_manager.c 400-470 ==="
-            sed -n 400,470p drivers/kernelsu/hook/hook_manager.c
-          } 2>&1 | tee inspect.log
+            echo "===== 4. DEV@b427a3f9 KSUD & PACKAGING ====="
+            git -C ksun-dev log -1 --oneline
+            ls -la ksun-dev/userspace/ksud || true
+            cat ksun-dev/userspace/ksud/Cargo.toml || true
+            grep -rn "ksuinit" ksun-dev/userspace/ksud/ || true
+            grep -rn "useLegacyPackaging\|extractNativeLibs" ksun-dev/manager/ || true
 
-      - name: Upload log
-        if: always()
+            echo "===== 5. DEV@b427a3f9 FEATURES & SETTINGS ====="
+            grep -rn "KSU_FEATURE_\|FeatureId\|su_compat\|kernel_umount\|avc_spoof\|hide_selinux" ksun-dev/kernel/ ksun-dev/manager/app/src/ || true
+          } > inspect-log.txt 2>&1
+          cat inspect-log.txt
+
+      - name: Upload inspect log
         uses: actions/upload-artifact@v4
         with:
           name: inspect-log
-          path: inspect.log
+          path: inspect-log.txt
