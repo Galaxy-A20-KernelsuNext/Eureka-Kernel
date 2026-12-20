@@ -7,38 +7,35 @@ jobs:
   inspect:
     runs-on: ubuntu-22.04
     steps:
-      - name: Inspect Legacy vs Dev
+      - name: Inspect Feature Registration & Settings UI
         run: |
           {
             git clone --depth=1 -b legacy https://github.com/KernelSU-Next/KernelSU-Next.git ksun-legacy
             git clone -b dev https://github.com/KernelSU-Next/KernelSU-Next.git ksun-dev
             git -C ksun-dev checkout b427a3f9
 
-            echo "===== 1. LEGACY INFO ====="
-            git -C ksun-legacy log -1 --oneline
-            ls -la ksun-legacy
-            grep -rn "KERNEL_SU_UAPI_VERSION\|KSU_INSTALL_MAGIC1\|KERNEL_SU_DOMAIN\|KSUD_PATH" ksun-legacy/kernel/ || true
+            echo "===== 1. LEGACY feature.h & core/init.c ====="
+            grep -rn "enum ksu_feature_id\|KSU_FEATURE_" ksun-legacy/kernel/include/ ksun-legacy/kernel/policy/ ksun-legacy/uapi/ || true
+            cat ksun-legacy/kernel/core/init.c || true
 
-            echo "===== 2. LEGACY KERNEL_SU_RC ====="
-            sed -n '/KERNEL_SU_RC/,/;/p' ksun-legacy/kernel/runtime/ksud_integration.c || true
+            echo "===== 2. LEGACY Kbuild & Kconfig ====="
+            cat ksun-legacy/kernel/Kconfig || true
+            head -n 90 ksun-legacy/kernel/Kbuild || true
 
-            echo "===== 3. LEGACY FEATURES ====="
-            grep -rn "KSU_FEATURE_\|ksu_register_feature_handler\|su_compat\|kernel_umount\|avc_spoof\|selinux" ksun-legacy/kernel/ || true
+            echo "===== 3. DEV feature.h ====="
+            grep -rn "enum ksu_feature_id\|KSU_FEATURE_" ksun-dev/kernel/include/ ksun-dev/kernel/policy/ ksun-dev/uapi/ || true
 
-            echo "===== 4. DEV@b427a3f9 KSUD & PACKAGING ====="
-            git -C ksun-dev log -1 --oneline
-            ls -la ksun-dev/userspace/ksud || true
-            cat ksun-dev/userspace/ksud/Cargo.toml || true
-            grep -rn "ksuinit" ksun-dev/userspace/ksud/ || true
-            grep -rn "useLegacyPackaging\|extractNativeLibs" ksun-dev/manager/ || true
+            echo "===== 4. DEV Settings.kt (lines 130-480) ====="
+            sed -n '130,480p' ksun-dev/manager/app/src/main/java/com/rifsxd/ksunext/ui/screen/Settings.kt || true
 
-            echo "===== 5. DEV@b427a3f9 FEATURES & SETTINGS ====="
-            grep -rn "KSU_FEATURE_\|FeatureId\|su_compat\|kernel_umount\|avc_spoof\|hide_selinux" ksun-dev/kernel/ ksun-dev/manager/app/src/ || true
-          } > inspect-log.txt 2>&1
-          cat inspect-log.txt
+            echo "===== 5. DEV manager/app/build.gradle.kts & ksud/bin ====="
+            ls -laR ksun-dev/userspace/ksud/bin || true
+            cat ksun-dev/manager/app/build.gradle.kts || true
+          } > inspect2.txt 2>&1
+          cat inspect2.txt
 
-      - name: Upload inspect log
+      - name: Upload inspect2
         uses: actions/upload-artifact@v4
         with:
-          name: inspect-log
-          path: inspect-log.txt
+          name: inspect2
+          path: inspect2.txt
