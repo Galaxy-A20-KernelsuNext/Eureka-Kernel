@@ -7,29 +7,34 @@ jobs:
   inspect:
     runs-on: ubuntu-22.04
     steps:
-      - name: Inspect hook_manager, setuid_hook & getFeatureStatus
+      - name: Checkout Eureka Kernel
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Inspect ksud_integration and kernel hooks
         run: |
           {
+            echo "===== 1. EUREKA fs/exec.c around ksu ====="
+            grep -n -C 15 "ksu_handle_execveat" fs/exec.c || true
+
+            echo "===== 2. EUREKA fs/read_write.c around ksu ====="
+            grep -n -C 15 "ksu_handle_vfs_read" fs/read_write.c || true
+
             git clone --depth=1 -b legacy https://github.com/KernelSU-Next/KernelSU-Next.git ksun-legacy
             git clone -b dev https://github.com/KernelSU-Next/KernelSU-Next.git ksun-dev
             git -C ksun-dev checkout b427a3f9
 
-            echo "===== 1. LEGACY hook_manager.c (lines 380-480) ====="
-            sed -n '380,480p' ksun-legacy/kernel/hook/hook_manager.c || true
+            echo "===== 3. LEGACY ksud_integration.c ====="
+            cat ksun-legacy/kernel/runtime/ksud_integration.c || true
 
-            echo "===== 2. LEGACY setuid_hook.c ====="
-            cat ksun-legacy/kernel/hook/setuid_hook.c || true
+            echo "===== 4. DIFF b427a3f9 ksud_integration.c ====="
+            git -C ksun-dev show b427a3f9 || true
+          } > inspect4.txt 2>&1
+          cat inspect4.txt
 
-            echo "===== 3. LEGACY sucompat_init callers ====="
-            grep -rn "sucompat_init\|kernel_umount_init\|avc_spoof_init" ksun-legacy/kernel/ || true
-
-            echo "===== 4. DEV getFeatureStatus in manager ====="
-            grep -rn -A 25 "fun getFeatureStatus" ksun-dev/manager/ || true
-          } > inspect3.txt 2>&1
-          cat inspect3.txt
-
-      - name: Upload inspect3
+      - name: Upload inspect4
         uses: actions/upload-artifact@v4
         with:
-          name: inspect3
-          path: inspect3.txt
+          name: inspect4
+          path: inspect4.txt
