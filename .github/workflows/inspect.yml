@@ -12,35 +12,31 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Inspect SELinux transition, sys.c & lsm_hooks
+      - name: Inspect SELinux seqno, rules.c & UKSM
         run: |
           {
-            echo "===== 1. EUREKA security/selinux/hooks.c (nnp/nosuid/bounded) ====="
-            grep -n -C 20 "security_bounded_transition\|check_nnp_nosuid\|bprm_set_creds" security/selinux/hooks.c | head -120 || true
-
-            echo "===== 2. EUREKA kernel/sys.c (setresuid) ====="
-            grep -n -A 25 "SYSCALL_DEFINE3(setresuid" kernel/sys.c || true
-            grep -n "ksu_handle_setresuid" kernel/sys.c || true
-
-            echo "===== 3. EUREKA fs/stat.c (newfstat/fstat64) ====="
-            grep -n -A 15 "SYSCALL_DEFINE2(newfstat" fs/stat.c || true
-            grep -n -A 15 "SYSCALL_DEFINE2(fstat64" fs/stat.c || true
-
             git clone --depth=1 -b legacy https://github.com/KernelSU-Next/KernelSU-Next.git ksun-legacy
 
-            echo "===== 4. LEGACY is_ksu_transition & selinux.c ====="
-            grep -rn -C 15 "is_ksu_transition" ksun-legacy/kernel/ || true
+            echo "===== 1. LEGACY selinux/rules.c (lines 30-100) ====="
+            sed -n '30,100p' ksun-legacy/kernel/selinux/rules.c || true
 
-            echo "===== 5. LEGACY hook/lsm_hooks.c ====="
-            cat ksun-legacy/kernel/hook/lsm_hooks.c || true
+            echo "===== 2. LEGACY selinux/rules.c (KERNEL_SU_FILE / adb_data_file / init) ====="
+            grep -n "KERNEL_SU_FILE\|adb_data_file\|\"init\"" ksun-legacy/kernel/selinux/rules.c || true
 
-            echo "===== 6. LEGACY selinux/rules.c (init/ksu_file) ====="
-            grep -n -C 3 "init\|ksu_file\|entrypoint\|execute_no_trans\|nnp_transition\|nosuid_transition" ksun-legacy/kernel/selinux/rules.c || true
-          } > inspect5.txt 2>&1
-          cat inspect5.txt
+            echo "===== 3. EUREKA security/selinux/avc.c (latest_notif) ====="
+            grep -n -C 12 "latest_notif" security/selinux/avc.c || true
 
-      - name: Upload inspect5
+            echo "===== 4. EUREKA security/selinux/ss/services.c (latest_granting) ====="
+            grep -n -C 5 "latest_granting" security/selinux/ss/services.c || true
+
+            echo "===== 5. EUREKA UKSM config & default ====="
+            grep -n "UKSM" arch/arm64/configs/exynos7885-a20_defconfig || true
+            grep -n "uksm_flags\|uksm_run" mm/uksm.c | head -20 || true
+          } > inspect6.txt 2>&1
+          cat inspect6.txt
+
+      - name: Upload inspect6
         uses: actions/upload-artifact@v4
         with:
-          name: inspect5
-          path: inspect5.txt
+          name: inspect6
+          path: inspect6.txt
