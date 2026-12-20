@@ -153,7 +153,80 @@ jobs:
           }
           #endif''', 'ksu_handle_input_handle_event')
           EOF
-          grep -rn "ksu_handle_" fs/ drivers/ kernel/reboot.c || true
+          grep -rn "ksu_handle_" fs/ drivers/ kernel/reboot.c kernel/sys.c || true
+
+      - name: Add newfstat / fstat64 hooks for init.rc size (FIX ksud post-fs-data)
+        run: |
+          python3 - <<'EOF'
+          import re, sys
+
+          p = 'fs/stat.c'
+          s = open(p).read()
+
+          def find_matching_brace(text, open_idx):
+              depth = 0
+              for i in range(open_idx, len(text)):
+                  if text[i] == '{':
+                      depth += 1
+                  elif text[i] == '}':
+                      depth -= 1
+                      if depth == 0:
+                          return i
+              return -1
+
+          def patch_stat_syscall(src, sym, decl, call_fmt):
+              if sym in src:
+                  print(f"ALREADY PATCHED ({sym}): {p}")
+                  return src, True
+              if 'fstat64' in sym:
+                  sig = r'SYSCALL_DEFINE2\s*\(\s*fstat64\s*,[^)]*\)\s*\{'
+              else:
+                  sig = r'SYSCALL_DEFINE2\s*\(\s*newfstat\s*,[^)]*\)\s*\{'
+              m = re.search(sig, src)
+              if not m:
+                  print(f"SIGNATURE NOT FOUND: {sig}")
+                  return src, False
+              open_idx = m.end() - 1
+              close_idx = find_matching_brace(src, open_idx)
+              if close_idx == -1:
+                  sys.exit(f"ERROR: matching brace not found for {sym}")
+              body = src[open_idx:close_idx+1]
+              ret_m = list(re.finditer(r'\n([ \t]*)return\s+([A-Za-z_][A-Za-z0-9_]*)\s*;', body))
+              if not ret_m:
+                  sys.exit(f"ERROR: return statement not found in {sym}:\n{body}")
+              last = ret_m[-1]
+              indent, ret_var = last.group(1), last.group(2)
+              hook = (
+                  f"\n#ifdef CONFIG_KSU\n"
+                  f"{indent}if (!{ret_var})\n"
+                  f"{indent}\t{call_fmt};\n"
+                  f"#endif"
+              )
+              new_body = body[:last.start()] + hook + body[last.start():]
+              src = src[:m.start()] + decl + src[m.start():open_idx] + new_body + src[close_idx+1:]
+              print(f"PATCHED ({sym}): {p}")
+              return src, True
+
+          s, ok_new = patch_stat_syscall(
+              s,
+              'ksu_handle_newfstat_ret',
+              '#ifdef CONFIG_KSU\nextern void ksu_handle_newfstat_ret(unsigned int *fd, struct stat __user **statbuf_ptr);\n#endif\n',
+              'ksu_handle_newfstat_ret(&fd, &statbuf)'
+          )
+          if not ok_new:
+              sys.exit("ERROR: SYSCALL_DEFINE2(newfstat) not found in fs/stat.c")
+
+          s, _ = patch_stat_syscall(
+              s,
+              'ksu_handle_fstat64_ret',
+              '#ifdef CONFIG_KSU\nextern void ksu_handle_fstat64_ret(unsigned long *fd, struct stat64 __user **statbuf_ptr);\n#endif\n',
+              'ksu_handle_fstat64_ret(&fd, &statbuf)'
+          )
+
+          open(p, 'w').write(s)
+          EOF
+          echo "=== verify fs/stat.c ==="
+          grep -n -C 5 "ksu_handle_newfstat_ret\|ksu_handle_fstat64_ret" fs/stat.c || true
 
       - name: Bypass seccomp for KernelSU install syscall
         run: |
@@ -397,11 +470,11 @@ jobs:
           sed -i 's|IS_SLOT_DEVICE=.*;|IS_SLOT_DEVICE=auto;|g' AnyKernel3/anykernel.sh
           sed -i '/^# boot install/,/^## end boot install/c\# boot install\ndump_boot;\nwrite_boot;\n## end boot install' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 ../Eureka-R15-A20-KSUN-clean.zip . \
+          zip -r9 ../Eureka-R15-A20-KSUN-fix3.zip . \
             -x ".git/*" "README.md" "*placeholder*"
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-R15-A20-KSUN-clean
-          path: Eureka-R15-A20-KSUN-clean.zip
+          name: Eureka-R15-A20-KSUN-fix3
+          path: Eureka-R15-A20-KSUN-fix3.zip
