@@ -19,11 +19,35 @@ jobs:
           KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           curl -LSs "$KSU_URL" | bash -s legacy
 
-      - name: Patch KernelSU-Next for 4.4 kernel
+      - name: Patch KernelSU-Next for 4.4 kernel & FBE zygote-start
         run: |
           F=$(readlink -f drivers/kernelsu/runtime/ksud_integration.c)
           sed -i 's|copy_to_iter(KERNEL_SU_RC + ksu_rc_pos,|copy_to_iter((void *)(KERNEL_SU_RC + ksu_rc_pos),|' "$F"
           grep -n "copy_to_iter" "$F" || true
+
+          python3 - "$F" <<'EOF'
+          import re, sys
+
+          p = sys.argv[1]
+          s = open(p).read()
+          m = re.search(r'(static const char KERNEL_SU_RC\[\]\s*=\s*)(.*?);', s, re.S)
+          if m:
+              rc_body = m.group(2)
+              if 'zygote-start' not in rc_body:
+                  extra = (
+                      '\n    "\\n"\n'
+                      '    "on zygote-start\\n"\n'
+                      '    "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- " KSUD_PATH " services\\n"\n'
+                  )
+                  new_rc = m.group(1) + rc_body + extra + ';'
+                  s = s[:m.start()] + new_rc + s[m.end():]
+                  open(p, 'w').write(s)
+                  print("PATCHED on zygote-start in KERNEL_SU_RC")
+              else:
+                  print("KERNEL_SU_RC already has zygote-start")
+          else:
+              sys.exit("ERROR: KERNEL_SU_RC block not matched")
+          EOF
 
           G=$(readlink -f drivers/kernelsu/feature/adb_root.c)
           L=$(grep -n '^#include' "$G" | tail -1 | cut -d: -f1)
@@ -187,23 +211,6 @@ jobs:
           print('PATCHED: kernel/seccomp.c')
           EOF
 
-      - name: Add KSUDBG debug print in reboot hook
-        run: |
-          python3 - <<'EOF'
-          p = 'kernel/reboot.c'
-          s = open(p).read()
-          marker = 'ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);'
-          assert marker in s, 'reboot hook not found'
-          new = ('{ int ksudbg_r; '
-                 'printk(KERN_ERR "KSUDBG reboot m1=%x m2=%x cmd=%x uid=%d\\n", '
-                 '(unsigned)magic1, (unsigned)magic2, (unsigned)cmd, (int)__kuid_val(current_uid())); '
-                 'ksudbg_r = ksu_handle_sys_reboot(magic1, magic2, cmd, &arg); '
-                 'printk(KERN_ERR "KSUDBG hook ret=%d\\n", ksudbg_r); }')
-          s = s.replace(marker, new, 1)
-          open(p, 'w').write(s)
-          print('debug print added')
-          EOF
-
       - name: Fix kernel_read for 4.4 and crown manager at boot
         run: |
           python3 - <<'EOF'
@@ -216,10 +223,15 @@ jobs:
           static inline ssize_t ksu_kread_safe(struct file *f, void *buf, size_t count, loff_t *pos)
           {
               mm_segment_t ksu_old_fs = get_fs();
+              loff_t ksu_pos = pos ? *pos : f->f_pos;
               ssize_t ksu_ret;
               set_fs(KERNEL_DS);
-              ksu_ret = vfs_read(f, (char __user *)buf, count, pos);
+              ksu_ret = vfs_read(f, (char __user *)buf, count, &ksu_pos);
               set_fs(ksu_old_fs);
+              if (pos)
+                  *pos = ksu_pos;
+              else
+                  f->f_pos = ksu_pos;
               return ksu_ret;
           }
           '''
@@ -247,7 +259,6 @@ jobs:
                   patched += 1
           print('files patched:', patched)
 
-          # boot completed: crown manager (not only prune)
           p = 'drivers/kernelsu/runtime/boot_event.c'
           s = open(p).read()
           s2 = re.sub(r'(void on_boot_completed\(void\)\s*\{[^}]*?)track_throne\(true\);',
@@ -255,8 +266,6 @@ jobs:
           if s2 != s:
               open(p, 'w').write(s2)
               print('PATCHED on_boot_completed: track_throne(false)')
-          else:
-              print('on_boot_completed pattern NOT changed')
           EOF
           echo "=== remaining plain kernel_read( in kernelsu ==="
           grep -rn "kernel_read(" drivers/kernelsu | grep -v "ksu_kernel_read_compat" || true
@@ -271,7 +280,7 @@ jobs:
           echo "OWN CERT SIZE: $NEW_SIZE"
           echo "OWN CERT SHA256: $NEW_HASH"
 
-          if ! python3 - <<'EOF'
+          python3 - <<'EOF'
           import os, re, sys
 
           OFF_HASH = '79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7'
@@ -309,7 +318,6 @@ jobs:
                               seg = seg[:sm.start()] + rep + seg[sm.end():]
                               size_hits += 1
                           s = s[:lo] + seg + s[hi:]
-                      # hash replace (lengths equal, safe to do globally after size edits)
                       s, n = re.subn(OFF_HASH,
                                      lambda mm: new_hash.upper() if mm.group(0).isupper() else new_hash,
                                      s, flags=re.I)
@@ -320,30 +328,6 @@ jobs:
           if hash_hits == 0 or size_hits == 0:
               sys.exit(1)
           EOF
-          then
-            echo "=== FAILED: official hash/size not found. Dumping candidates ==="
-            grep -rniE "EXPECTED_HASH|EXPECTED_SIZE|MANAGER_HASH|MANAGER_SIZE|sha256|apk_sign" drivers/kernelsu/ 2>/dev/null | head -60 || true
-            exit 1
-          fi
-          echo "=== verify ==="
-          grep -rniE "$NEW_HASH" drivers/kernelsu/ | head -5 || true
-
-      - name: Dump info for review
-        run: |
-          {
-          echo "##### kernel_read in this kernel tree #####"
-          grep -n "kernel_read" include/linux/fs.h fs/exec.c fs/read_write.c
-          echo ""
-          echo "##### compat header kernel_read / kernel_write #####"
-          grep -rn "kernel_read\|kernel_write" drivers/kernelsu/compat | head -20
-          echo ""
-          echo "##### lsm_hooks.c 70-110 #####"
-          sed -n '70,110p' drivers/kernelsu/hook/lsm_hooks.c
-          echo ""
-          echo "##### core/init.c 160-190 #####"
-          sed -n '160,190p' drivers/kernelsu/core/init.c
-          } > ksu-src.txt 2>&1
-          wc -l ksu-src.txt
 
       - name: Install Build Dependencies & Clang
         run: |
@@ -356,7 +340,7 @@ jobs:
           CLANG_TAR="https://github.com/kdrag0n/proton-clang/archive/refs/heads/master.tar.gz"
           wget -qO- "$CLANG_TAR" | tar -xz -C clang --strip-components=1
 
-      - name: Configure & Build A20 Kernel (KSU DEBUG ON)
+      - name: Configure & Build A20 Kernel
         run: |
           set -o pipefail
           export ARCH=arm64
@@ -369,7 +353,7 @@ jobs:
           ./scripts/config --file out/.config \
             -e CONFIG_KSU \
             -e CONFIG_KSU_MANUAL_HOOK \
-            -e CONFIG_KSU_DEBUG \
+            -d CONFIG_KSU_DEBUG \
             -d CONFIG_KSU_SYSCALL_TABLE_HOOK \
             -d CONFIG_SEC_RESTRICT_SETUID
           make O=out ARCH=arm64 olddefconfig
@@ -392,14 +376,13 @@ jobs:
 
           test -f out/arch/arm64/boot/Image
 
-      - name: Upload Build Log and source dump
-        if: always()
+      - name: Upload Build Log
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
           path: |
             build.log
-            ksu-src.txt
             out/.config
           if-no-files-found: ignore
 
@@ -414,11 +397,11 @@ jobs:
           sed -i 's|IS_SLOT_DEVICE=.*;|IS_SLOT_DEVICE=auto;|g' AnyKernel3/anykernel.sh
           sed -i '/^# boot install/,/^## end boot install/c\# boot install\ndump_boot;\nwrite_boot;\n## end boot install' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 ../Eureka-R15-A20-KSUN-fix2.zip . \
+          zip -r9 ../Eureka-R15-A20-KSUN-clean.zip . \
             -x ".git/*" "README.md" "*placeholder*"
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-R15-A20-KSUN-fix2
-          path: Eureka-R15-A20-KSUN-fix2.zip
+          name: Eureka-R15-A20-KSUN-clean
+          path: Eureka-R15-A20-KSUN-clean.zip
