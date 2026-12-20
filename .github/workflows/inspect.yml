@@ -7,35 +7,29 @@ jobs:
   inspect:
     runs-on: ubuntu-22.04
     steps:
-      - name: Inspect Feature Registration & Settings UI
+      - name: Inspect hook_manager, setuid_hook & getFeatureStatus
         run: |
           {
             git clone --depth=1 -b legacy https://github.com/KernelSU-Next/KernelSU-Next.git ksun-legacy
             git clone -b dev https://github.com/KernelSU-Next/KernelSU-Next.git ksun-dev
             git -C ksun-dev checkout b427a3f9
 
-            echo "===== 1. LEGACY feature.h & core/init.c ====="
-            grep -rn "enum ksu_feature_id\|KSU_FEATURE_" ksun-legacy/kernel/include/ ksun-legacy/kernel/policy/ ksun-legacy/uapi/ || true
-            cat ksun-legacy/kernel/core/init.c || true
+            echo "===== 1. LEGACY hook_manager.c (lines 380-480) ====="
+            sed -n '380,480p' ksun-legacy/kernel/hook/hook_manager.c || true
 
-            echo "===== 2. LEGACY Kbuild & Kconfig ====="
-            cat ksun-legacy/kernel/Kconfig || true
-            head -n 90 ksun-legacy/kernel/Kbuild || true
+            echo "===== 2. LEGACY setuid_hook.c ====="
+            cat ksun-legacy/kernel/hook/setuid_hook.c || true
 
-            echo "===== 3. DEV feature.h ====="
-            grep -rn "enum ksu_feature_id\|KSU_FEATURE_" ksun-dev/kernel/include/ ksun-dev/kernel/policy/ ksun-dev/uapi/ || true
+            echo "===== 3. LEGACY sucompat_init callers ====="
+            grep -rn "sucompat_init\|kernel_umount_init\|avc_spoof_init" ksun-legacy/kernel/ || true
 
-            echo "===== 4. DEV Settings.kt (lines 130-480) ====="
-            sed -n '130,480p' ksun-dev/manager/app/src/main/java/com/rifsxd/ksunext/ui/screen/Settings.kt || true
+            echo "===== 4. DEV getFeatureStatus in manager ====="
+            grep -rn -A 25 "fun getFeatureStatus" ksun-dev/manager/ || true
+          } > inspect3.txt 2>&1
+          cat inspect3.txt
 
-            echo "===== 5. DEV manager/app/build.gradle.kts & ksud/bin ====="
-            ls -laR ksun-dev/userspace/ksud/bin || true
-            cat ksun-dev/manager/app/build.gradle.kts || true
-          } > inspect2.txt 2>&1
-          cat inspect2.txt
-
-      - name: Upload inspect2
+      - name: Upload inspect3
         uses: actions/upload-artifact@v4
         with:
-          name: inspect2
-          path: inspect2.txt
+          name: inspect3
+          path: inspect3.txt
