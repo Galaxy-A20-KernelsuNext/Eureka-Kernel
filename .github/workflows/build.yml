@@ -54,6 +54,34 @@ jobs:
           sed -i "${L}a #ifndef ALIGN_DOWN\n#define ALIGN_DOWN(x, a) __ALIGN_KERNEL((x) - ((a) - 1), (a))\n#endif" "$G"
           grep -n -B1 -A3 "ALIGN_DOWN" "$G" | head -30 || true
 
+      - name: Fix SELinux nosuid transition (u:r:su:s0 -> u:r:ksu:s0)
+        run: |
+          python3 - <<'EOF'
+          import sys
+
+          p = 'security/selinux/hooks.c'
+          s = open(p).read()
+          old = 'security_secctx_to_secid("u:r:su:s0", strlen("u:r:su:s0"), &ksu_sid);'
+          new = 'security_secctx_to_secid("u:r:ksu:s0", strlen("u:r:ksu:s0"), &ksu_sid);'
+          if new in s:
+              print('ALREADY PATCHED: u:r:ksu:s0 in', p)
+          elif old in s:
+              s = s.replace(old, new, 1)
+              s = s.replace(
+                  'if(rc == 0 && new_tsec->sid == ksu_sid){',
+                  'if(ksu_sid && rc == 0 && new_tsec->sid == ksu_sid){',
+                  1
+              )
+              open(p, 'w').write(s)
+              print('PATCHED: u:r:su:s0 -> u:r:ksu:s0 in', p)
+          else:
+              sys.exit('ERROR: u:r:su:s0 check not found in security/selinux/hooks.c')
+          EOF
+          echo "=== verify security/selinux/hooks.c ==="
+          grep -n -C 8 "u:r:ksu:s0" security/selinux/hooks.c || true
+          echo "=== verify rules.c KERNEL_SU_FILE ==="
+          grep -n "KERNEL_SU_FILE\|adb_data_file" drivers/kernelsu/selinux/rules.c || true
+
       - name: Inject All Manual Hooks (reboot, exec, open, stat, read_write, input)
         run: |
           python3 - <<'EOF'
@@ -153,9 +181,9 @@ jobs:
           }
           #endif''', 'ksu_handle_input_handle_event')
           EOF
-          grep -rn "ksu_handle_" fs/ drivers/ kernel/reboot.c kernel/sys.c || true
+          grep -rn "ksu_handle_" fs/ drivers/ kernel/reboot.c || true
 
-      - name: Add newfstat / fstat64 hooks for init.rc size (FIX ksud post-fs-data)
+      - name: Add newfstat / fstat64 hooks for init.rc size
         run: |
           python3 - <<'EOF'
           import re, sys
@@ -470,11 +498,11 @@ jobs:
           sed -i 's|IS_SLOT_DEVICE=.*;|IS_SLOT_DEVICE=auto;|g' AnyKernel3/anykernel.sh
           sed -i '/^# boot install/,/^## end boot install/c\# boot install\ndump_boot;\nwrite_boot;\n## end boot install' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 ../Eureka-R15-A20-KSUN-fix3.zip . \
+          zip -r9 ../Eureka-R15-A20-KSUN-fix4.zip . \
             -x ".git/*" "README.md" "*placeholder*"
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-R15-A20-KSUN-fix3
-          path: Eureka-R15-A20-KSUN-fix3.zip
+          name: Eureka-R15-A20-KSUN-fix4
+          path: Eureka-R15-A20-KSUN-fix4.zip
