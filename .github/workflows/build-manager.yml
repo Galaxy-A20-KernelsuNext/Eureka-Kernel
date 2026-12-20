@@ -62,10 +62,11 @@ jobs:
           if [ ! -f userspace/ksud/bin/aarch64/ksuinit ] && [ -f userspace/ksuinit/Cargo.toml ]; then
             echo "=== Building ksuinit ==="
             LLVM_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-            CLANG_PATH=$(ls "$LLVM_BIN"/aarch64-linux-android*-clang | sort -V | tail -1)
+            CLANG_PATH="$LLVM_BIN/aarch64-linux-android28-clang"
+            [ -x "$CLANG_PATH" ] || CLANG_PATH=$(ls "$LLVM_BIN"/aarch64-linux-android2[1-9]-clang | sort -V | head -1)
             export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CLANG_PATH"
             BUILTINS="$("$CLANG_PATH" --print-resource-dir)/lib/linux/libclang_rt.builtins-aarch64-android.a"
-            export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wno-unused-command-line-argument -C link-arg=$BUILTINS"
+            export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,--allow-multiple-definition -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wno-unused-command-line-argument -C link-arg=$BUILTINS"
             cargo build --manifest-path userspace/ksuinit/Cargo.toml --target aarch64-linux-android --release
             KSUINIT_BIN=$(find . -path '*/aarch64-linux-android/release/ksuinit' -type f | head -1)
             cp -f "$KSUINIT_BIN" userspace/ksud/bin/aarch64/ksuinit
