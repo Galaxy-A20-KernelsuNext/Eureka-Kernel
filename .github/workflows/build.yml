@@ -19,7 +19,7 @@ jobs:
           KSU_URL="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
           curl -LSs "$KSU_URL" | bash -s legacy
 
-      - name: Patch KernelSU-Next for 4.4 kernel & FBE zygote-start
+      - name: Patch KernelSU-Next for 4.4 kernel, FBE zygote-start & stop vfs_read hook
         run: |
           F=$(readlink -f drivers/kernelsu/runtime/ksud_integration.c)
           sed -i 's|copy_to_iter(KERNEL_SU_RC + ksu_rc_pos,|copy_to_iter((void *)(KERNEL_SU_RC + ksu_rc_pos),|' "$F"
@@ -41,12 +41,24 @@ jobs:
                   )
                   new_rc = m.group(1) + rc_body + extra + ';'
                   s = s[:m.start()] + new_rc + s[m.end():]
-                  open(p, 'w').write(s)
                   print("PATCHED on zygote-start in KERNEL_SU_RC")
               else:
                   print("KERNEL_SU_RC already has zygote-start")
           else:
               sys.exit("ERROR: KERNEL_SU_RC block not matched")
+
+          # Also turn off ksu_vfs_read_hook once init.rc injection stops (zero post-boot overhead)
+          old_stop = '\tksu_init_rc_hook = false;\n\tpr_info("stop init_rc_hook\\n");'
+          new_stop = '\tksu_init_rc_hook = false;\n\tksu_vfs_read_hook = false;\n\tpr_info("stop init_rc_hook\\n");'
+          if 'ksu_vfs_read_hook = false;' in s:
+              print("ALREADY PATCHED: ksu_vfs_read_hook = false")
+          elif old_stop in s:
+              s = s.replace(old_stop, new_stop, 1)
+              print("PATCHED: stop_init_rc_hook also disables ksu_vfs_read_hook")
+          else:
+              print("WARNING: stop_init_rc_hook pattern not matched")
+
+          open(p, 'w').write(s)
           EOF
 
           G=$(readlink -f drivers/kernelsu/feature/adb_root.c)
@@ -77,10 +89,53 @@ jobs:
           else:
               sys.exit('ERROR: u:r:su:s0 check not found in security/selinux/hooks.c')
           EOF
-          echo "=== verify security/selinux/hooks.c ==="
-          grep -n -C 8 "u:r:ksu:s0" security/selinux/hooks.c || true
-          echo "=== verify rules.c KERNEL_SU_FILE ==="
-          grep -n "KERNEL_SU_FILE\|adb_data_file" drivers/kernelsu/selinux/rules.c || true
+          grep -n -C 6 "u:r:ksu:s0" security/selinux/hooks.c || true
+
+      - name: Fix SELinux avc seqno spam (sync latest_granting) & disable UKSM default
+        run: |
+          python3 - <<'EOF'
+          import os, re, sys
+
+          # 1. Export latest_granting from security/selinux/ss/services.c
+          p_srv = 'security/selinux/ss/services.c'
+          s_srv = open(p_srv).read()
+          if re.search(r'^u32 latest_granting;', s_srv, re.M):
+              print('ALREADY PATCHED: latest_granting exported in', p_srv)
+          else:
+              s_srv, n = re.subn(r'^static u32 latest_granting;', 'u32 latest_granting;', s_srv, count=1, flags=re.M)
+              if n != 1:
+                  sys.exit('ERROR: static u32 latest_granting; not found in ' + p_srv)
+              open(p_srv, 'w').write(s_srv)
+              print('PATCHED: exported latest_granting in', p_srv)
+
+          # 2. Use kernel latest_granting in drivers/kernelsu/selinux/rules.c
+          p_rul = os.path.realpath('drivers/kernelsu/selinux/rules.c')
+          s_rul = open(p_rul).read()
+          old_seq = re.compile(r'static u32 ksu_avc_seqno\s*=\s*1;\s*\n[ \t]*u32 seqno\s*=\s*\+\+ksu_avc_seqno;')
+          new_seq = 'extern u32 latest_granting;\n\tu32 seqno = ++latest_granting;'
+          if 'extern u32 latest_granting;' in s_rul:
+              print('ALREADY PATCHED: latest_granting in', p_rul)
+          elif old_seq.search(s_rul):
+              s_rul = old_seq.sub(new_seq, s_rul, count=1)
+              open(p_rul, 'w').write(s_rul)
+              print('PATCHED: rules.c reset_avc_cache() now uses ++latest_granting')
+          else:
+              sys.exit('ERROR: ksu_avc_seqno pattern not found in ' + p_rul)
+
+          # 3. Disable UKSM by default (prevents background CPU scanning on 3GB RAM)
+          p_uksm = 'mm/uksm.c'
+          if os.path.exists(p_uksm):
+              s_uksm = open(p_uksm).read()
+              s_uksm2, n = re.subn(r'^(static unsigned int uksm_run\s*=\s*)1;', r'\g<1>0;', s_uksm, count=1, flags=re.M)
+              if n == 1:
+                  open(p_uksm, 'w').write(s_uksm2)
+                  print('PATCHED: UKSM default set to 0 in', p_uksm)
+              else:
+                  print('NOTE: uksm_run default not changed in', p_uksm)
+          EOF
+          echo "=== verify services.c & rules.c ==="
+          grep -n "latest_granting" security/selinux/ss/services.c drivers/kernelsu/selinux/rules.c || true
+          grep -n "static unsigned int uksm_run" mm/uksm.c || true
 
       - name: Inject All Manual Hooks (reboot, exec, open, stat, read_write, input)
         run: |
@@ -253,7 +308,6 @@ jobs:
 
           open(p, 'w').write(s)
           EOF
-          echo "=== verify fs/stat.c ==="
           grep -n -C 5 "ksu_handle_newfstat_ret\|ksu_handle_fstat64_ret" fs/stat.c || true
 
       - name: Bypass seccomp for KernelSU install syscall
@@ -498,11 +552,11 @@ jobs:
           sed -i 's|IS_SLOT_DEVICE=.*;|IS_SLOT_DEVICE=auto;|g' AnyKernel3/anykernel.sh
           sed -i '/^# boot install/,/^## end boot install/c\# boot install\ndump_boot;\nwrite_boot;\n## end boot install' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 ../Eureka-R15-A20-KSUN-fix4.zip . \
+          zip -r9 ../Eureka-R15-A20-KSUN-fix5.zip . \
             -x ".git/*" "README.md" "*placeholder*"
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-R15-A20-KSUN-fix4
-          path: Eureka-R15-A20-KSUN-fix4.zip
+          name: Eureka-R15-A20-KSUN-fix5
+          path: Eureka-R15-A20-KSUN-fix5.zip
